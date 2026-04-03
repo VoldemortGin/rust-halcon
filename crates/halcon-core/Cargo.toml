@@ -1,0 +1,13 @@
+[package]
+name = "halcon-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core types for rust-halcon machine vision library"
+
+[dependencies]
+thiserror.workspace = true
+serde.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]

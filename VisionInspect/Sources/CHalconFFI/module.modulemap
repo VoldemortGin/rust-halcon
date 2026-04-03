@@ -1,0 +1,5 @@
+module CHalconFFI {
+    header "shim.h"
+    link "halcon_ffi"
+    export *
+}

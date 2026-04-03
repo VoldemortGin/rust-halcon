@@ -1,0 +1,17 @@
+[package]
+name = "halcon-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "C FFI layer for rust-halcon"
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+halcon-core.workspace = true
+halcon-imgproc.workspace = true
+halcon-io.workspace = true
+
+[build-dependencies]
+cbindgen = "0.28"

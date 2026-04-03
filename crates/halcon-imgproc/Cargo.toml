@@ -1,0 +1,12 @@
+[package]
+name = "halcon-imgproc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Image processing algorithms for rust-halcon"
+
+[dependencies]
+halcon-core.workspace = true
+thiserror.workspace = true
+rayon.workspace = true
+opencv = { version = "0.93", features = ["clang-runtime"] }

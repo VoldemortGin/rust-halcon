@@ -1,0 +1,17 @@
+//! halcon-core: rust-halcon 机器视觉库的核心类型
+//!
+//! 本 crate 定义了所有核心数据结构，不依赖 OpenCV。
+//! 算法层（halcon-imgproc 等）依赖此 crate 的类型。
+
+pub mod contour;
+pub mod error;
+pub mod geometry;
+pub mod image;
+pub mod region;
+
+// 导出核心类型到 crate 根
+pub use contour::{HContour, HContours, Point2D};
+pub use error::{HResult, HalconError};
+pub use geometry::{Circle2D, Ellipse2D, Line2D, LineSegment2D, RotatedRect2D};
+pub use image::{HImage, HImageView, PixelFormat};
+pub use region::{HRegion, Run};
