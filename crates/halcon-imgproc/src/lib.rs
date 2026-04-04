@@ -5,16 +5,25 @@
 
 mod convert;
 
+pub mod bead;
 pub mod color;
 pub mod arithmetic;
 pub mod classify;
 pub mod calibration;
 pub mod code_reader;
 pub mod contours;
+pub mod descriptor_match;
 pub mod edge;
 pub mod fft;
 pub mod filter;
 pub mod hough;
+pub mod inpainting;
+pub mod mosaic;
+pub mod mser;
+pub mod optical_flow;
+pub mod polar;
+pub mod region_growing;
+pub mod skeleton;
 pub mod subpix_edge;
 pub mod histogram;
 pub mod matching;
@@ -28,12 +37,25 @@ pub mod transform;
 pub mod vision3d;
 
 // 导出常用函数
+pub use bead::{inspect_bead, BeadResult};
 pub use code_reader::{detect_codes, find_bar_code, find_data_matrix, find_qr_code, CodeResult, CodeType};
 pub use calibration::{
     calibrate_camera, compose_poses, find_checkerboard, find_circle_grid, hand_eye_calibration,
-    image_to_world, invert_pose, pose_to_hom_mat, undistort_image, world_to_image,
-    CalibrationResult, CameraParameters, CameraPose, HandEyeMethod, HandEyeResult, HandEyeSetup,
+    image_to_world, invert_pose, pose_to_hom_mat, stereo_calibrate, stereo_rectify,
+    undistort_image, world_to_image, CalibrationResult, CameraParameters, CameraPose,
+    HandEyeMethod, HandEyeResult, HandEyeSetup, StereoCalibrationResult,
 };
+pub use descriptor_match::{
+    detect_keypoints, find_homography as find_descriptor_homography, match_descriptors,
+    DescriptorMatch, DescriptorType, KeyPoint,
+};
+pub use inpainting::{inpaint, InpaintMethod};
+pub use mosaic::{blend_images, stitch_images};
+pub use mser::{detect_mser, MserRegion};
+pub use optical_flow::{flow_to_image, optical_flow_farneback, FlowField};
+pub use polar::{polar_trans_image, polar_trans_image_inv};
+pub use region_growing::{region_growing, region_growing_multi};
+pub use skeleton::{skeleton, skeleton_region};
 pub use arithmetic::{
     abs_diff_image, add_image, and_image, invert_image, max_image, min_image, mult_image,
     or_image, scale_image, sub_image, xor_image,

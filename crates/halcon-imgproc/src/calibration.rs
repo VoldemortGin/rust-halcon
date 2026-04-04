@@ -909,6 +909,271 @@ fn compute_ax_xb_residuals(
 }
 
 // ---------------------------------------------------------------------------
+// Stereo Calibration
+// ---------------------------------------------------------------------------
+
+/// Result of stereo camera calibration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StereoCalibrationResult {
+    /// Calibrated intrinsics of camera 1.
+    pub camera1: CameraParameters,
+    /// Calibrated intrinsics of camera 2.
+    pub camera2: CameraParameters,
+    /// 3x3 rotation matrix from camera 1 to camera 2 (row-major).
+    pub rotation: [f64; 9],
+    /// Translation vector from camera 1 to camera 2.
+    pub translation: [f64; 3],
+    /// 3x3 essential matrix (row-major).
+    pub essential_matrix: [f64; 9],
+    /// 3x3 fundamental matrix (row-major).
+    pub fundamental_matrix: [f64; 9],
+    /// Overall RMS reprojection error.
+    pub reprojection_error: f64,
+}
+
+/// Perform stereo camera calibration from corresponding image points.
+///
+/// * `image_points1` / `image_points2` — Detected corners in each view from camera 1 and 2.
+/// * `board_size` — (rows, cols) of inner corners.
+/// * `square_size` — Physical size of one square.
+/// * `image_width` / `image_height` — Image resolution.
+pub fn stereo_calibrate(
+    image_points1: &[Vec<Point2D>],
+    image_points2: &[Vec<Point2D>],
+    board_size: (u32, u32),
+    square_size: f64,
+    image_width: u32,
+    image_height: u32,
+) -> HResult<StereoCalibrationResult> {
+    if image_points1.len() != image_points2.len() {
+        return Err(HalconError::InvalidParameter(
+            "image_points1 and image_points2 must have equal length".into(),
+        ));
+    }
+    if image_points1.is_empty() {
+        return Err(HalconError::InvalidParameter(
+            "At least one view required for stereo calibration".into(),
+        ));
+    }
+
+    let (rows, cols) = board_size;
+    let obj_pts = build_object_points(rows, cols, square_size);
+    let expected = (rows * cols) as usize;
+
+    let mut all_obj: Vector<Vector<Point3f>> = Vector::new();
+    let mut all_img1: Vector<Vector<Point2f>> = Vector::new();
+    let mut all_img2: Vector<Vector<Point2f>> = Vector::new();
+
+    for (pts1, pts2) in image_points1.iter().zip(image_points2.iter()) {
+        if pts1.len() != expected || pts2.len() != expected {
+            return Err(HalconError::InvalidParameter(format!(
+                "Expected {} points per view, got {} and {}",
+                expected,
+                pts1.len(),
+                pts2.len()
+            )));
+        }
+        all_obj.push(obj_pts.clone());
+
+        let mut v1 = Vector::<Point2f>::new();
+        let mut v2 = Vector::<Point2f>::new();
+        for p in pts1 {
+            v1.push(Point2f::new(p.x as f32, p.y as f32));
+        }
+        for p in pts2 {
+            v2.push(Point2f::new(p.x as f32, p.y as f32));
+        }
+        all_img1.push(v1);
+        all_img2.push(v2);
+    }
+
+    let image_size = Size::new(image_width as i32, image_height as i32);
+    let mut camera_matrix1 = Mat::default();
+    let mut dist_coeffs1 = Mat::default();
+    let mut camera_matrix2 = Mat::default();
+    let mut dist_coeffs2 = Mat::default();
+    let mut r_mat = Mat::default();
+    let mut t_vec = Mat::default();
+    let mut e_mat = Mat::default();
+    let mut f_mat = Mat::default();
+
+    let criteria = TermCriteria::new(
+        cv_core::TermCriteria_COUNT + cv_core::TermCriteria_EPS,
+        100,
+        1e-6,
+    )
+    .map_err(|e| HalconError::OpenCv(e.to_string()))?;
+
+    let rms = calib3d::stereo_calibrate(
+        &all_obj,
+        &all_img1,
+        &all_img2,
+        &mut camera_matrix1,
+        &mut dist_coeffs1,
+        &mut camera_matrix2,
+        &mut dist_coeffs2,
+        image_size,
+        &mut r_mat,
+        &mut t_vec,
+        &mut e_mat,
+        &mut f_mat,
+        calib3d::CALIB_FIX_INTRINSIC,
+        criteria,
+    )
+    .map_err(|e| HalconError::OpenCv(e.to_string()))?;
+
+    let map_err = |e: opencv::Error| HalconError::OpenCv(e.to_string());
+
+    // Extract camera parameters
+    let extract_cam = |cm: &Mat, dc: &Mat| -> HResult<CameraParameters> {
+        Ok(CameraParameters {
+            fx: *cm.at_2d::<f64>(0, 0).map_err(map_err)?,
+            fy: *cm.at_2d::<f64>(1, 1).map_err(map_err)?,
+            cx: *cm.at_2d::<f64>(0, 2).map_err(map_err)?,
+            cy: *cm.at_2d::<f64>(1, 2).map_err(map_err)?,
+            k1: if dc.total() > 0 { *dc.at::<f64>(0).map_err(map_err)? } else { 0.0 },
+            k2: if dc.total() > 1 { *dc.at::<f64>(1).map_err(map_err)? } else { 0.0 },
+            p1: if dc.total() > 2 { *dc.at::<f64>(2).map_err(map_err)? } else { 0.0 },
+            p2: if dc.total() > 3 { *dc.at::<f64>(3).map_err(map_err)? } else { 0.0 },
+            k3: if dc.total() > 4 { *dc.at::<f64>(4).map_err(map_err)? } else { 0.0 },
+            image_width,
+            image_height,
+        })
+    };
+
+    let camera1 = extract_cam(&camera_matrix1, &dist_coeffs1)?;
+    let camera2 = extract_cam(&camera_matrix2, &dist_coeffs2)?;
+    let rotation = mat_to_rotation(&r_mat).map_err(map_err)?;
+    let translation = mat_to_translation(&t_vec).map_err(map_err)?;
+
+    let mut essential_matrix = [0.0f64; 9];
+    let mut fundamental_matrix = [0.0f64; 9];
+    for i in 0..3 {
+        for j in 0..3 {
+            essential_matrix[i * 3 + j] = *e_mat.at_2d::<f64>(i as i32, j as i32).map_err(map_err)?;
+            fundamental_matrix[i * 3 + j] = *f_mat.at_2d::<f64>(i as i32, j as i32).map_err(map_err)?;
+        }
+    }
+
+    Ok(StereoCalibrationResult {
+        camera1,
+        camera2,
+        rotation,
+        translation,
+        essential_matrix,
+        fundamental_matrix,
+        reprojection_error: rms,
+    })
+}
+
+/// Rectify a stereo image pair using stereo calibration results.
+///
+/// Returns the rectified versions of both images.
+pub fn stereo_rectify(
+    image1: &HImage,
+    image2: &HImage,
+    result: &StereoCalibrationResult,
+) -> HResult<(HImage, HImage)> {
+    let map_err = |e: opencv::Error| HalconError::OpenCv(e.to_string());
+
+    let cm1 = result.camera1.to_cv_camera_matrix().map_err(map_err)?;
+    let dc1 = result.camera1.to_cv_dist_coeffs().map_err(map_err)?;
+    let cm2 = result.camera2.to_cv_camera_matrix().map_err(map_err)?;
+    let dc2 = result.camera2.to_cv_dist_coeffs().map_err(map_err)?;
+    let r = rotation_to_mat(&result.rotation).map_err(map_err)?;
+    let t = translation_to_mat(&result.translation).map_err(map_err)?;
+
+    let image_size = Size::new(image1.width() as i32, image1.height() as i32);
+
+    let mut r1 = Mat::default();
+    let mut r2 = Mat::default();
+    let mut p1 = Mat::default();
+    let mut p2 = Mat::default();
+    let mut q = Mat::default();
+
+    calib3d::stereo_rectify(
+        &cm1,
+        &dc1,
+        &cm2,
+        &dc2,
+        image_size,
+        &r,
+        &t,
+        &mut r1,
+        &mut r2,
+        &mut p1,
+        &mut p2,
+        &mut q,
+        0,  // flags
+        -1.0, // alpha
+        Size::default(),
+        &mut opencv::core::Rect::default(),
+        &mut opencv::core::Rect::default(),
+    )
+    .map_err(map_err)?;
+
+    // Compute rectification maps
+    let mut map1x = Mat::default();
+    let mut map1y = Mat::default();
+    let mut map2x = Mat::default();
+    let mut map2y = Mat::default();
+
+    calib3d::init_undistort_rectify_map(
+        &cm1,
+        &dc1,
+        &r1,
+        &p1,
+        image_size,
+        opencv::core::CV_32FC1,
+        &mut map1x,
+        &mut map1y,
+    )
+    .map_err(map_err)?;
+
+    calib3d::init_undistort_rectify_map(
+        &cm2,
+        &dc2,
+        &r2,
+        &p2,
+        image_size,
+        opencv::core::CV_32FC1,
+        &mut map2x,
+        &mut map2y,
+    )
+    .map_err(map_err)?;
+
+    // Remap
+    let src1 = himage_to_mat(image1)?;
+    let src2 = himage_to_mat(image2)?;
+    let mut dst1 = Mat::default();
+    let mut dst2 = Mat::default();
+
+    opencv::imgproc::remap(
+        &src1,
+        &mut dst1,
+        &map1x,
+        &map1y,
+        opencv::imgproc::INTER_LINEAR,
+        opencv::core::BORDER_CONSTANT,
+        opencv::core::Scalar::all(0.0),
+    )
+    .map_err(map_err)?;
+
+    opencv::imgproc::remap(
+        &src2,
+        &mut dst2,
+        &map2x,
+        &map2y,
+        opencv::imgproc::INTER_LINEAR,
+        opencv::core::BORDER_CONSTANT,
+        opencv::core::Scalar::all(0.0),
+    )
+    .map_err(map_err)?;
+
+    Ok((mat_to_himage(&dst1)?, mat_to_himage(&dst2)?))
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1445,5 +1710,68 @@ mod tests {
             trans_err,
             tol_trans
         );
+    }
+
+    #[test]
+    fn test_stereo_calibration_result_construction() {
+        let cam = CameraParameters {
+            fx: 1000.0,
+            fy: 1000.0,
+            cx: 320.0,
+            cy: 240.0,
+            k1: 0.0,
+            k2: 0.0,
+            p1: 0.0,
+            p2: 0.0,
+            k3: 0.0,
+            image_width: 640,
+            image_height: 480,
+        };
+
+        let result = StereoCalibrationResult {
+            camera1: cam.clone(),
+            camera2: cam.clone(),
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            translation: [100.0, 0.0, 0.0],
+            essential_matrix: [0.0; 9],
+            fundamental_matrix: [0.0; 9],
+            reprojection_error: 0.5,
+        };
+
+        assert_eq!(result.camera1.fx, 1000.0);
+        assert_eq!(result.translation[0], 100.0);
+        assert!(result.reprojection_error < 1.0);
+    }
+
+    #[test]
+    fn test_stereo_calibration_result_serialization() {
+        let cam = CameraParameters {
+            fx: 500.0,
+            fy: 500.0,
+            cx: 320.0,
+            cy: 240.0,
+            k1: 0.1,
+            k2: -0.05,
+            p1: 0.0,
+            p2: 0.0,
+            k3: 0.0,
+            image_width: 640,
+            image_height: 480,
+        };
+
+        let result = StereoCalibrationResult {
+            camera1: cam.clone(),
+            camera2: cam,
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            translation: [120.0, 0.0, 0.0],
+            essential_matrix: [0.0; 9],
+            fundamental_matrix: [0.0; 9],
+            reprojection_error: 0.3,
+        };
+
+        let json = serde_json::to_string(&result).unwrap();
+        let deserialized: StereoCalibrationResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(deserialized.camera1.fx, 500.0);
+        assert_eq!(deserialized.translation[0], 120.0);
     }
 }

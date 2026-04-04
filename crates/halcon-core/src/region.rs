@@ -240,6 +240,25 @@ impl HRegion {
         full.difference(self)
     }
 
+    /// 将区域转换为二值图像数据（非零 = 区域内，0 = 区域外）
+    ///
+    /// 返回 `width * height` 字节的 Vec，stride = width。
+    pub fn to_image(&self, width: u32, height: u32) -> Vec<u8> {
+        let mut data = vec![0u8; (width * height) as usize];
+        for run in &self.runs {
+            if run.row >= height {
+                continue;
+            }
+            let row_offset = run.row as usize * width as usize;
+            let c_start = run.col_start.min(width - 1) as usize;
+            let c_end = run.col_end.min(width - 1) as usize;
+            for c in c_start..=c_end {
+                data[row_offset + c] = 255;
+            }
+        }
+        data
+    }
+
     /// 检查点是否在区域内
     pub fn contains(&self, row: u32, col: u32) -> bool {
         self.runs

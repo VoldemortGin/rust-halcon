@@ -3,6 +3,7 @@
 //! 本 crate 定义了所有核心数据结构，不依赖 OpenCV。
 //! 算法层（halcon-imgproc 等）依赖此 crate 的类型。
 
+pub mod comm;
 pub mod contour;
 pub mod error;
 pub mod geometry;
@@ -23,4 +24,5 @@ pub use hom_mat2d::HomMat2D;
 pub use image::{HImage, HImageView, PixelFormat};
 pub use object3d::{BoundingBox3D, HeightMap, Point3D, PointCloud};
 pub use profiler::{ProfileStats, Profiler, SystemInfo};
+pub use comm::{SerialConfig, TcpClient, TcpServer};
 pub use region::{connection, select_shape, HRegion, Run, ShapeFeature};
