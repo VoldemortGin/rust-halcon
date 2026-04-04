@@ -1,0 +1,27 @@
+[package]
+name = "halcon-deep-learning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deep learning inference for rust-halcon machine vision library"
+
+[features]
+default = ["onnx"]
+onnx = ["dep:ort"]
+onnx-cuda = ["onnx", "ort/cuda"]
+onnx-tensorrt = ["onnx", "ort/tensorrt"]
+onnx-coreml = ["onnx", "ort/coreml"]
+mlx = ["dep:mlx-rs"]
+
+[dependencies]
+halcon-core = { workspace = true }
+ndarray = "0.17"
+serde = { workspace = true }
+thiserror = { workspace = true }
+image = { workspace = true }
+
+# Backend: ONNX Runtime
+ort = { version = "2.0.0-rc.12", features = ["load-dynamic", "ndarray"], optional = true }
+
+# Backend: Apple MLX (macOS only)
+mlx-rs = { version = "0.25", optional = true }

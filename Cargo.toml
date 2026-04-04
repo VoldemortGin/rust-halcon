@@ -7,6 +7,7 @@ members = [
     "crates/halcon-acquisition",
     "crates/halcon-pipeline",
     "crates/halcon-ffi",
+    "crates/halcon-deep-learning",
 ]
 
 [workspace.package]
@@ -21,6 +22,7 @@ halcon-imgproc = { path = "crates/halcon-imgproc" }
 halcon-io = { path = "crates/halcon-io" }
 halcon-acquisition = { path = "crates/halcon-acquisition" }
 halcon-pipeline = { path = "crates/halcon-pipeline" }
+halcon-deep-learning = { path = "crates/halcon-deep-learning" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
