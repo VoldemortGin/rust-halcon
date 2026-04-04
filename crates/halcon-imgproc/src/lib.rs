@@ -22,6 +22,7 @@ pub mod measure;
 pub mod morphology;
 pub mod ocr;
 pub mod region_ops;
+pub mod texture;
 pub mod threshold;
 pub mod transform;
 pub mod vision3d;
@@ -68,4 +69,8 @@ pub use color::{
     bgr_to_rgb, compose3, count_channels, decompose3, gray_to_rgb, hsl_to_rgb, hsv_to_rgb,
     lab_to_rgb, rgb_to_bgr, rgb_to_gray, rgb_to_hsl, rgb_to_hsv, rgb_to_lab, rgb_to_ycrcb,
     rgb_to_yuv, ycrcb_to_rgb, yuv_to_rgb,
+};
+pub use texture::{
+    gabor_filter, glcm_features, laws_texture_energy, lbp, GlcmFeatures, LawsKernel,
+    VariationModel,
 };
