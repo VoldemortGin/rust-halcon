@@ -1,0 +1,15 @@
+[package]
+name = "halcon-acquisition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Camera acquisition simulation for rust-halcon"
+
+[dependencies]
+halcon-core.workspace = true
+halcon-io.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile = "3"

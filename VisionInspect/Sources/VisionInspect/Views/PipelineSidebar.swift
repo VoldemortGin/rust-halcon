@@ -42,7 +42,7 @@ struct PipelineSidebar: View {
             Spacer()
 
             // Run All 按钮
-            Button(action: { state.isRunning = true }) {
+            Button(action: { state.executePipeline() }) {
                 HStack(spacing: 6) {
                     Image(systemName: "play.fill").font(.system(size: 11))
                     Text("Run All").font(.system(size: 12, weight: .medium))

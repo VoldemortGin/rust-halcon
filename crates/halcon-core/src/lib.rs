@@ -6,12 +6,18 @@
 pub mod contour;
 pub mod error;
 pub mod geometry;
+pub mod hom_mat2d;
 pub mod image;
+pub mod object3d;
+pub mod profiler;
 pub mod region;
 
 // 导出核心类型到 crate 根
 pub use contour::{HContour, HContours, Point2D};
 pub use error::{HResult, HalconError};
 pub use geometry::{Circle2D, Ellipse2D, Line2D, LineSegment2D, RotatedRect2D};
+pub use hom_mat2d::HomMat2D;
 pub use image::{HImage, HImageView, PixelFormat};
-pub use region::{HRegion, Run};
+pub use object3d::{BoundingBox3D, HeightMap, Point3D, PointCloud};
+pub use profiler::{ProfileStats, Profiler, SystemInfo};
+pub use region::{connection, select_shape, HRegion, Run, ShapeFeature};

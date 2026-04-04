@@ -4,6 +4,8 @@ members = [
     "crates/halcon-core",
     "crates/halcon-imgproc",
     "crates/halcon-io",
+    "crates/halcon-acquisition",
+    "crates/halcon-pipeline",
     "crates/halcon-ffi",
 ]
 
@@ -17,10 +19,12 @@ repository = "https://github.com/nicekid1/rust-halcon"
 halcon-core = { path = "crates/halcon-core" }
 halcon-imgproc = { path = "crates/halcon-imgproc" }
 halcon-io = { path = "crates/halcon-io" }
+halcon-acquisition = { path = "crates/halcon-acquisition" }
+halcon-pipeline = { path = "crates/halcon-pipeline" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 rayon = "1.10"
-nalgebra = "0.33"
+nalgebra = { version = "0.33", features = ["serde-serialize"] }
 image = "0.25"

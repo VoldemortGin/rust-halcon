@@ -2,6 +2,7 @@
 // 检测结果数据模型
 
 import Foundation
+import SwiftUI
 
 /// 单项检测结果
 struct DetectionResult: Identifiable, Sendable {
@@ -118,6 +119,21 @@ enum ParameterTab: String, CaseIterable, Sendable {
         case .results:    return "checkmark.circle"
         }
     }
+}
+
+/// ROI 形状类型
+enum ROIShape {
+    case rectangle(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat)
+    case circle(centerX: CGFloat, centerY: CGFloat, radius: CGFloat)
+    case polygon(points: [CGPoint])
+}
+
+/// 感兴趣区域
+struct ROI: Identifiable {
+    let id = UUID()
+    var shape: ROIShape
+    var color: Color = .cyan
+    var isSelected: Bool = false
 }
 
 /// 阈值参数设置

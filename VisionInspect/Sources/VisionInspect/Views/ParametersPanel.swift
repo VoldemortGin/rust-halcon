@@ -116,7 +116,7 @@ struct ParametersPanel: View {
     // MARK: - 底部按钮
     private var bottomButtons: some View {
         HStack(spacing: 8) {
-            Button(action: {}) {
+            Button(action: { state.applyParameters() }) {
                 Text("Apply Changes").font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 28)
                     .background(accentBlue).cornerRadius(5)

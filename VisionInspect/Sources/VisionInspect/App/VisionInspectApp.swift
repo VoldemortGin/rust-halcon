@@ -18,7 +18,6 @@ struct VisionInspectApp: App {
                 )
                 .preferredColorScheme(.dark)
         }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1920, height: 1080)
+        .defaultSize(width: 1280, height: 720)
     }
 }

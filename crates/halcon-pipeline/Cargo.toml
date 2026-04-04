@@ -1,0 +1,16 @@
+[package]
+name = "halcon-pipeline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pipeline execution engine for rust-halcon"
+
+[dependencies]
+halcon-core.workspace = true
+halcon-imgproc.workspace = true
+halcon-io.workspace = true
+serde.workspace = true
+serde_json = "1"
+base64 = "0.22"
+
+[dev-dependencies]

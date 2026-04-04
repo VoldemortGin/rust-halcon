@@ -9,5 +9,6 @@ description = "Core types for rust-halcon machine vision library"
 thiserror.workspace = true
 serde.workspace = true
 rayon.workspace = true
+nalgebra.workspace = true
 
 [dev-dependencies]

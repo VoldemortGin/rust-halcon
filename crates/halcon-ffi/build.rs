@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/lib.rs");
+    println!("cargo:rerun-if-changed=src/");
 
     let crate_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let output_dir = PathBuf::from(&crate_dir).join("include");
@@ -19,7 +19,7 @@ fn main() {
         },
         // 添加头文件保护宏
         header: Some(
-            "/* 自动生成的 C 头文件 — 请勿手动修改 */\n/* 由 cbindgen 从 halcon-ffi/src/lib.rs 生成 */"
+            "/* 自动生成的 C 头文件 — 请勿手动修改 */\n/* 由 cbindgen 从 halcon-ffi/src/ 生成 */"
                 .to_string(),
         ),
         include_guard: Some("HALCON_FFI_H".to_string()),

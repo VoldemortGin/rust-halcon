@@ -9,6 +9,11 @@ typedef struct HImage HImage;
 typedef struct HContours HContours;
 typedef struct HContour HContour;
 typedef struct HRegion HRegion;
+typedef struct HomMat2D HomMat2D;
+typedef struct MeasureHandle MeasureHandle;
+typedef struct NccModel NccModel;
+typedef struct ShapeModel ShapeModel;
+typedef struct Pipeline Pipeline;
 
 #include "../../../crates/halcon-ffi/include/halcon_ffi.h"
 

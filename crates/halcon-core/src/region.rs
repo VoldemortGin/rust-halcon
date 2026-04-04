@@ -1,5 +1,5 @@
-use crate::error::{HResult, HalconError};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// 行程编码的一段（Run）
 ///
@@ -271,6 +271,327 @@ impl HRegion {
         merged.push(current);
         self.runs = merged;
     }
+
+    // --- 形状特征 ---
+
+    /// 区域周长
+    ///
+    /// 对于 RLE 区域，通过计算边界贡献来得出：
+    /// - 每个 run 的左右端各贡献 1（共 2）
+    /// - 每个 run 的每个像素，如果上方或下方没有被同区域覆盖，则贡献 1
+    pub fn perimeter(&self) -> f64 {
+        if self.runs.is_empty() {
+            return 0.0;
+        }
+
+        // 按行分组 runs，方便查找相邻行
+        let mut rows_map: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
+        for run in &self.runs {
+            rows_map
+                .entry(run.row)
+                .or_default()
+                .push((run.col_start, run.col_end));
+        }
+
+        let mut perim: f64 = 0.0;
+
+        for run in &self.runs {
+            let len = run.length() as f64;
+
+            // 左右边各贡献 1
+            perim += 2.0;
+
+            // 上边和下边：对于 run 的每个像素列，检查上/下行是否覆盖
+            for (dr_row, contribution_per_exposed) in
+                [(run.row.wrapping_sub(1), 1.0), (run.row + 1, 1.0)]
+            {
+                if let Some(adj_runs) = rows_map.get(&dr_row) {
+                    // 计算该 run 与相邻行 runs 的列交集长度
+                    let mut covered: f64 = 0.0;
+                    for &(cs, ce) in adj_runs {
+                        let overlap_start = run.col_start.max(cs);
+                        let overlap_end = run.col_end.min(ce);
+                        if overlap_start <= overlap_end {
+                            covered += (overlap_end - overlap_start + 1) as f64;
+                        }
+                    }
+                    // 未被覆盖的像素贡献边界
+                    perim += (len - covered) * contribution_per_exposed;
+                } else {
+                    // 相邻行完全没有覆盖
+                    perim += len;
+                }
+            }
+        }
+
+        perim
+    }
+
+    /// 紧凑度 = perimeter² / (4π × area)
+    ///
+    /// 完美圆的紧凑度为 1.0，形状越不规则值越大。
+    pub fn compactness(&self) -> f64 {
+        let a = self.area() as f64;
+        if a == 0.0 {
+            return 0.0;
+        }
+        let p = self.perimeter();
+        p * p / (4.0 * std::f64::consts::PI * a)
+    }
+
+    /// 圆度 = 4π × area / perimeter²
+    ///
+    /// 完美圆的圆度为 1.0，是紧凑度的倒数。
+    pub fn circularity(&self) -> f64 {
+        let p = self.perimeter();
+        if p == 0.0 {
+            return 0.0;
+        }
+        let a = self.area() as f64;
+        4.0 * std::f64::consts::PI * a / (p * p)
+    }
+
+    /// 矩形度 = area / (width × height)
+    ///
+    /// 完美矩形的矩形度为 1.0。
+    pub fn rectangularity(&self) -> f64 {
+        if let Some((r1, c1, r2, c2)) = self.bounding_box() {
+            let bb_area = (r2 - r1 + 1) as f64 * (c2 - c1 + 1) as f64;
+            if bb_area == 0.0 {
+                return 0.0;
+            }
+            self.area() as f64 / bb_area
+        } else {
+            0.0
+        }
+    }
+
+    /// 纵横比 = max(width, height) / min(width, height)
+    ///
+    /// 正方形的纵横比为 1.0。
+    pub fn aspect_ratio(&self) -> f64 {
+        if let Some((r1, c1, r2, c2)) = self.bounding_box() {
+            let w = (c2 - c1 + 1) as f64;
+            let h = (r2 - r1 + 1) as f64;
+            let max_dim = w.max(h);
+            let min_dim = w.min(h);
+            if min_dim == 0.0 {
+                return 0.0;
+            }
+            max_dim / min_dim
+        } else {
+            0.0
+        }
+    }
+
+    /// 二阶中心矩 (μ20, μ02, μ11)
+    ///
+    /// 标准图像处理定义：
+    /// - μ20 = Σ(col - cx)² — 列方向的扩展
+    /// - μ02 = Σ(row - cy)² — 行方向的扩展
+    /// - μ11 = Σ(col - cx)(row - cy)
+    pub fn moments(&self) -> (f64, f64, f64) {
+        if self.runs.is_empty() {
+            return (0.0, 0.0, 0.0);
+        }
+
+        let (cy, cx) = match self.centroid() {
+            Some(c) => c,
+            None => return (0.0, 0.0, 0.0),
+        };
+
+        let mut mu20: f64 = 0.0;
+        let mut mu02: f64 = 0.0;
+        let mut mu11: f64 = 0.0;
+
+        for run in &self.runs {
+            let r = run.row as f64;
+            let dr = r - cy;
+            for c in run.col_start..=run.col_end {
+                let dc = c as f64 - cx;
+                mu20 += dc * dc;
+                mu02 += dr * dr;
+                mu11 += dc * dr;
+            }
+        }
+
+        (mu20, mu02, mu11)
+    }
+
+    /// 主轴方向角（弧度）
+    ///
+    /// 由二阶中心矩计算，返回值范围 [-π/2, π/2]。
+    pub fn orientation(&self) -> f64 {
+        let (mu20, mu02, mu11) = self.moments();
+        let denom = mu20 - mu02;
+        if denom.abs() < 1e-15 && mu11.abs() < 1e-15 {
+            return 0.0;
+        }
+        0.5 * (2.0 * mu11).atan2(denom)
+    }
+}
+
+// --- Union-Find 数据结构（用于连通域分析）---
+
+struct UnionFind {
+    parent: Vec<usize>,
+    rank: Vec<usize>,
+}
+
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+            rank: vec![0; n],
+        }
+    }
+
+    fn find(&mut self, x: usize) -> usize {
+        if self.parent[x] != x {
+            self.parent[x] = self.find(self.parent[x]);
+        }
+        self.parent[x]
+    }
+
+    fn union(&mut self, x: usize, y: usize) {
+        let rx = self.find(x);
+        let ry = self.find(y);
+        if rx == ry {
+            return;
+        }
+        match self.rank[rx].cmp(&self.rank[ry]) {
+            std::cmp::Ordering::Less => self.parent[rx] = ry,
+            std::cmp::Ordering::Greater => self.parent[ry] = rx,
+            std::cmp::Ordering::Equal => {
+                self.parent[ry] = rx;
+                self.rank[rx] += 1;
+            }
+        }
+    }
+}
+
+/// 连通域分析（Connected Component Labeling）
+///
+/// 对 RLE 区域执行连通域分析，返回各个独立连通域。
+/// 使用两遍算法 + Union-Find 处理标签等价。
+///
+/// 两个 run 在相邻行上连通的条件：列范围有交集。
+pub fn connection(region: &HRegion) -> Vec<HRegion> {
+    let runs = region.runs();
+    if runs.is_empty() {
+        return Vec::new();
+    }
+
+    let n = runs.len();
+    let mut uf = UnionFind::new(n);
+
+    // runs 已按 (row, col_start) 排序
+    // 按行分组，方便查找相邻行的 runs
+    let mut row_ranges: Vec<(u32, usize, usize)> = Vec::new(); // (row, start_idx, end_idx)
+    {
+        let mut start = 0;
+        while start < n {
+            let row = runs[start].row;
+            let mut end = start + 1;
+            while end < n && runs[end].row == row {
+                end += 1;
+            }
+            row_ranges.push((row, start, end));
+            start = end;
+        }
+    }
+
+    // 第一遍：对相邻行的 runs 进行 union
+    for w in row_ranges.windows(2) {
+        let (row_a, a_start, a_end) = w[0];
+        let (row_b, b_start, b_end) = w[1];
+
+        // 只处理真正相邻的行
+        if row_b != row_a + 1 {
+            continue;
+        }
+
+        // 双指针扫描两行的 runs，找列范围有交集的
+        let mut bi = b_start;
+        for ai in a_start..a_end {
+            let a_run = &runs[ai];
+            // 推进 b 指针直到列范围可能重叠
+            while bi < b_end && runs[bi].col_end < a_run.col_start {
+                bi += 1;
+            }
+            // 检查所有可能重叠的 b runs
+            let mut bj = bi;
+            while bj < b_end && runs[bj].col_start <= a_run.col_end {
+                // runs[bj].col_end >= a_run.col_start (因为 bi 跳过了)
+                // runs[bj].col_start <= a_run.col_end (循环条件)
+                // 所以列范围有交集 -> 连通
+                uf.union(ai, bj);
+                bj += 1;
+            }
+        }
+    }
+
+    // 第二遍：按根标签分组
+    let mut groups: HashMap<usize, Vec<Run>> = HashMap::new();
+    for i in 0..n {
+        let root = uf.find(i);
+        groups.entry(root).or_default().push(runs[i]);
+    }
+
+    // 转换为 HRegion 列表
+    let mut result: Vec<HRegion> = groups
+        .into_values()
+        .map(|runs| HRegion::from_runs(runs))
+        .collect();
+
+    // 按第一个 run 的位置排序，保证稳定输出
+    result.sort_by(|a, b| {
+        let ar = a.runs().first().unwrap();
+        let br = b.runs().first().unwrap();
+        ar.row
+            .cmp(&br.row)
+            .then(ar.col_start.cmp(&br.col_start))
+    });
+
+    result
+}
+
+/// 形状特征枚举
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShapeFeature {
+    /// 面积（像素数）
+    Area,
+    /// 紧凑度 = perimeter² / (4π × area)
+    Compactness,
+    /// 圆度 = 4π × area / perimeter²
+    Circularity,
+    /// 矩形度 = area / (width × height)
+    Rectangularity,
+    /// 主轴方向角（弧度）
+    Orientation,
+    /// 纵横比 = max(w,h) / min(w,h)
+    AspectRatio,
+}
+
+/// 按形状特征筛选区域
+///
+/// 返回特征值在 [min, max] 范围内的区域。
+pub fn select_shape(regions: &[HRegion], feature: ShapeFeature, min: f64, max: f64) -> Vec<HRegion> {
+    regions
+        .iter()
+        .filter(|r| {
+            let val = match feature {
+                ShapeFeature::Area => r.area() as f64,
+                ShapeFeature::Compactness => r.compactness(),
+                ShapeFeature::Circularity => r.circularity(),
+                ShapeFeature::Rectangularity => r.rectangularity(),
+                ShapeFeature::Orientation => r.orientation(),
+                ShapeFeature::AspectRatio => r.aspect_ratio(),
+            };
+            val >= min && val <= max
+        })
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -342,5 +663,182 @@ mod tests {
         assert_eq!(r2, 60);
         assert!(c1 >= 40 && c1 <= 41);
         assert!(c2 >= 59 && c2 <= 60);
+    }
+
+    // --- 连通域分析测试 ---
+
+    #[test]
+    fn test_connection_two_separate_rectangles() {
+        // 两个不相邻的矩形
+        let a = HRegion::rectangle(0, 0, 2, 2);
+        let b = HRegion::rectangle(5, 5, 7, 7);
+        let combined = a.union(&b);
+        let components = connection(&combined);
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0].area(), 9); // 3x3
+        assert_eq!(components[1].area(), 9); // 3x3
+    }
+
+    #[test]
+    fn test_connection_single_region() {
+        let r = HRegion::rectangle(0, 0, 4, 4);
+        let components = connection(&r);
+        assert_eq!(components.len(), 1);
+        assert_eq!(components[0].area(), 25);
+    }
+
+    #[test]
+    fn test_connection_l_shape() {
+        // L 形区域：垂直部分 + 水平部分，连通
+        let vert = HRegion::rectangle(0, 0, 4, 1);
+        let horiz = HRegion::rectangle(4, 0, 4, 4);
+        let l_shape = vert.union(&horiz);
+        let components = connection(&l_shape);
+        assert_eq!(components.len(), 1, "L-shape should be one connected component");
+    }
+
+    #[test]
+    fn test_connection_diagonal_not_connected() {
+        // 对角相邻的两个像素不连通（4-connectivity）
+        let r = HRegion::from_runs(vec![Run::new(0, 0, 0), Run::new(1, 1, 1)]);
+        let components = connection(&r);
+        assert_eq!(components.len(), 2, "Diagonal pixels are not 4-connected");
+    }
+
+    #[test]
+    fn test_connection_empty() {
+        let r = HRegion::empty();
+        let components = connection(&r);
+        assert_eq!(components.len(), 0);
+    }
+
+    #[test]
+    fn test_connection_three_components() {
+        let a = HRegion::rectangle(0, 0, 1, 1);
+        let b = HRegion::rectangle(0, 5, 1, 6);
+        let c = HRegion::rectangle(5, 0, 6, 1);
+        let combined = a.union(&b).union(&c);
+        let components = connection(&combined);
+        assert_eq!(components.len(), 3);
+    }
+
+    // --- 形状特征测试 ---
+
+    #[test]
+    fn test_perimeter_rectangle() {
+        let r = HRegion::rectangle(0, 0, 3, 4);
+        // 4x5 rectangle: perimeter = 2*(4+5) = 18
+        // RLE perimeter counts boundary pixels:
+        // top/bottom: 5 pixels each exposed on top/bottom = 5+5 = 10
+        // left/right: 4 rows * 2 = 8
+        // Internal rows top/bottom edges: middle rows have 5 covered top + 5 covered bottom
+        // Actual: each of 4 rows contributes 2 for L/R edges = 8
+        // Row 0: 5 exposed on top + 0 bottom (row 1 covers all) = 5
+        // Row 1: 0 top + 0 bottom = 0
+        // Row 2: 0 top + 0 bottom = 0
+        // Row 3: 0 top + 5 exposed on bottom = 5
+        // Total = 8 (L/R) + 5 + 5 = 18
+        let p = r.perimeter();
+        assert!((p - 18.0).abs() < 0.01, "perimeter = {}", p);
+    }
+
+    #[test]
+    fn test_perimeter_single_pixel() {
+        let r = HRegion::from_runs(vec![Run::new(5, 5, 5)]);
+        // Single pixel: 4 edges
+        let p = r.perimeter();
+        assert!((p - 4.0).abs() < 0.01, "perimeter = {}", p);
+    }
+
+    #[test]
+    fn test_rectangularity() {
+        let r = HRegion::rectangle(0, 0, 9, 9);
+        let rect = r.rectangularity();
+        assert!((rect - 1.0).abs() < 0.01, "rectangularity = {}", rect);
+    }
+
+    #[test]
+    fn test_aspect_ratio_square() {
+        let r = HRegion::rectangle(0, 0, 9, 9);
+        let ar = r.aspect_ratio();
+        assert!((ar - 1.0).abs() < 0.01, "aspect_ratio = {}", ar);
+    }
+
+    #[test]
+    fn test_aspect_ratio_elongated() {
+        let r = HRegion::rectangle(0, 0, 1, 9);
+        let ar = r.aspect_ratio();
+        assert!((ar - 5.0).abs() < 0.01, "aspect_ratio = {}", ar);
+    }
+
+    #[test]
+    fn test_circularity_circle() {
+        // Large circle for better approximation
+        let r = HRegion::circle(100.0, 100.0, 50.0);
+        let circ = r.circularity();
+        // RLE perimeter is a coarse boundary count, so circularity won't be
+        // exactly 1.0 for discrete circles. Should be reasonable (> 0.5).
+        // Circle should still be more circular than a long rectangle.
+        assert!(circ > 0.5 && circ <= 1.0, "circularity = {}", circ);
+
+        // Verify circle is more circular than elongated rectangle
+        let rect = HRegion::rectangle(0, 0, 1, 49);
+        assert!(circ > rect.circularity());
+    }
+
+    #[test]
+    fn test_compactness_circle() {
+        let r = HRegion::circle(100.0, 100.0, 50.0);
+        let comp = r.compactness();
+        // Compactness >= 1.0 always. Circle should be less compact
+        // (closer to 1) than elongated shapes.
+        assert!(comp >= 1.0 && comp < 2.0, "compactness = {}", comp);
+
+        let rect = HRegion::rectangle(0, 0, 1, 49);
+        assert!(comp < rect.compactness());
+    }
+
+    #[test]
+    fn test_moments_symmetric() {
+        // Square centered at origin: μ11 should be ~0
+        let r = HRegion::rectangle(0, 0, 9, 9);
+        let (mu20, mu02, mu11) = r.moments();
+        assert!(mu11.abs() < 0.01, "mu11 = {}", mu11);
+        // Symmetric square: μ20 ≈ μ02
+        assert!((mu20 - mu02).abs() < 0.01, "mu20={}, mu02={}", mu20, mu02);
+    }
+
+    #[test]
+    fn test_orientation_horizontal() {
+        // Wide rectangle: major axis is horizontal -> orientation ~ 0
+        let r = HRegion::rectangle(0, 0, 1, 19);
+        let angle = r.orientation();
+        assert!(
+            angle.abs() < 0.2,
+            "orientation of wide rect = {} rad",
+            angle
+        );
+    }
+
+    // --- select_shape 测试 ---
+
+    #[test]
+    fn test_select_shape_by_area() {
+        let small = HRegion::rectangle(0, 0, 1, 1); // area = 4
+        let big = HRegion::rectangle(10, 10, 19, 19); // area = 100
+        let regions = vec![small, big];
+        let selected = select_shape(&regions, ShapeFeature::Area, 50.0, 200.0);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].area(), 100);
+    }
+
+    #[test]
+    fn test_select_shape_by_rectangularity() {
+        let rect = HRegion::rectangle(0, 0, 9, 9); // rectangularity = 1.0
+        let circle = HRegion::circle(50.0, 50.0, 20.0); // rectangularity < 1.0
+        let regions = vec![rect, circle];
+        let selected = select_shape(&regions, ShapeFeature::Rectangularity, 0.95, 1.05);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].area(), 100);
     }
 }

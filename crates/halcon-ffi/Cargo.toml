@@ -12,6 +12,8 @@ crate-type = ["cdylib", "staticlib"]
 halcon-core.workspace = true
 halcon-imgproc.workspace = true
 halcon-io.workspace = true
+halcon-pipeline.workspace = true
+serde_json = "1"
 
 [build-dependencies]
 cbindgen = "0.28"

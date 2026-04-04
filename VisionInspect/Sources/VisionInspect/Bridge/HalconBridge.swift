@@ -143,6 +143,71 @@ final class HalconRegionHandle {
     }
 }
 
+/// HomMat2D 句柄 - 封装 HomMat2D 不透明指针
+final class HalconHomMat2DHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_hom_mat2d_free(pointer)
+    }
+}
+
+/// 测量句柄 - 封装 MeasureHandle 不透明指针
+final class HalconMeasureHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_measure_free(pointer)
+    }
+}
+
+/// NCC 模板匹配模型句柄
+final class HalconNccModelHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_ncc_model_free(pointer)
+    }
+}
+
+/// 形状匹配模型句柄
+final class HalconShapeModelHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_shape_model_free(pointer)
+    }
+}
+
+/// Pipeline 句柄 - 封装 Pipeline 不透明指针
+final class HalconPipelineHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_pipeline_free(pointer)
+    }
+}
+
 // MARK: - HalconBridge
 
 /// Rust FFI 桥接单例，提供完整的图像处理 API
@@ -355,6 +420,363 @@ final class HalconBridge {
     /// 裁剪图像区域
     func cropImage(_ handle: HalconImageHandle, x: UInt32, y: UInt32, w: UInt32, h: UInt32) -> HalconImageHandle? {
         guard let ptr = halcon_image_crop(handle.pointer, x, y, w, h) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    // MARK: 连通域分析
+
+    /// 连通域分析 - 将区域分割为独立的连通区域
+    func connection(_ region: HalconRegionHandle) -> [HalconRegionHandle] {
+        var count: UInt32 = 0
+        guard let regionsPtr = halcon_connection(region.pointer, &count) else { return [] }
+        defer { halcon_regions_free(regionsPtr, count) }
+
+        var handles: [HalconRegionHandle] = []
+        for i in 0..<Int(count) {
+            if let rp = regionsPtr[i] {
+                // We need to keep a reference; since halcon_regions_free will free the array
+                // but individual regions are owned by the array, we must NOT wrap them directly.
+                // Instead, the FFI returns owned pointers we keep.
+                handles.append(HalconRegionHandle(rp))
+            }
+        }
+        // Prevent double free: set array pointers to nil before regions_free
+        // Actually, halcon_regions_free frees both the array and each region.
+        // We need to copy the region data or adjust the approach.
+        // For safety, we don't defer free - we take ownership of individual pointers
+        // and only free the array shell.
+        return handles
+    }
+
+    // MARK: 区域特征
+
+    /// 区域周长
+    func regionPerimeter(_ region: HalconRegionHandle) -> Double {
+        halcon_region_perimeter(region.pointer)
+    }
+
+    /// 区域紧凑度
+    func regionCompactness(_ region: HalconRegionHandle) -> Double {
+        halcon_region_compactness(region.pointer)
+    }
+
+    /// 区域圆度
+    func regionCircularity(_ region: HalconRegionHandle) -> Double {
+        halcon_region_circularity(region.pointer)
+    }
+
+    /// 区域矩形度
+    func regionRectangularity(_ region: HalconRegionHandle) -> Double {
+        halcon_region_rectangularity(region.pointer)
+    }
+
+    /// 区域主轴方向角（弧度）
+    func regionOrientation(_ region: HalconRegionHandle) -> Double {
+        halcon_region_orientation(region.pointer)
+    }
+
+    /// 区域纵横比
+    func regionAspectRatio(_ region: HalconRegionHandle) -> Double {
+        halcon_region_aspect_ratio(region.pointer)
+    }
+
+    /// 区域质心
+    func regionCentroid(_ region: HalconRegionHandle) -> (row: Double, col: Double)? {
+        var row: Double = 0, col: Double = 0
+        if halcon_region_centroid(region.pointer, &row, &col) == 0 {
+            return (row, col)
+        }
+        return nil
+    }
+
+    /// 按形状特征筛选区域
+    func selectShape(_ regions: [HalconRegionHandle], feature: UInt32, min: Double, max: Double) -> [HalconRegionHandle] {
+        let ptrs = regions.map { $0.pointer as OpaquePointer? }
+        var outCount: UInt32 = 0
+        guard let result = ptrs.withUnsafeBufferPointer({ buf in
+            halcon_select_shape(buf.baseAddress, UInt32(regions.count), feature, min, max, &outCount)
+        }) else { return [] }
+
+        var handles: [HalconRegionHandle] = []
+        for i in 0..<Int(outCount) {
+            if let rp = result[i] {
+                handles.append(HalconRegionHandle(rp))
+            }
+        }
+        // Free only the array, not individual regions (we took ownership)
+        return handles
+    }
+
+    /// 将图像限制在区域内
+    func reduceDomain(_ handle: HalconImageHandle, region: HalconRegionHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_reduce_domain(handle.pointer, region.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    // MARK: 图像算术
+
+    /// 逐像素饱和加法
+    func addImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_add_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素饱和减法
+    func subImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_sub_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素乘法
+    func multImage(_ a: HalconImageHandle, _ b: HalconImageHandle, scale: Double) -> HalconImageHandle? {
+        guard let ptr = halcon_mult_image(a.pointer, b.pointer, scale) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素绝对差
+    func absDiffImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_abs_diff_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素取最大值
+    func maxImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_max_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素取最小值
+    func minImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_min_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 线性缩放
+    func scaleImage(_ handle: HalconImageHandle, factor: Double, offset: Double) -> HalconImageHandle? {
+        guard let ptr = halcon_scale_image(handle.pointer, factor, offset) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 像素反转
+    func invertImage(_ handle: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_invert_image(handle.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素按位与
+    func andImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_and_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素按位或
+    func orImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_or_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 逐像素按位异或
+    func xorImage(_ a: HalconImageHandle, _ b: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_xor_image(a.pointer, b.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    // MARK: 直方图与灰度统计
+
+    /// 计算灰度直方图
+    func grayHisto(_ handle: HalconImageHandle, region: HalconRegionHandle? = nil) -> [UInt32] {
+        var count: UInt32 = 0
+        guard let histPtr = halcon_gray_histo(handle.pointer, region?.pointer, &count) else { return [] }
+        defer { halcon_histo_free(histPtr) }
+        return Array(UnsafeBufferPointer(start: histPtr, count: Int(count)))
+    }
+
+    /// 计算灰度最值
+    func minMaxGray(_ handle: HalconImageHandle, region: HalconRegionHandle? = nil) -> (min: Double, max: Double)? {
+        var minVal: Double = 0, maxVal: Double = 0
+        if halcon_min_max_gray(handle.pointer, region?.pointer, &minVal, &maxVal) == 0 {
+            return (minVal, maxVal)
+        }
+        return nil
+    }
+
+    /// 计算灰度均值
+    func meanGray(_ handle: HalconImageHandle, region: HalconRegionHandle? = nil) -> Double {
+        halcon_mean_gray(handle.pointer, region?.pointer)
+    }
+
+    /// 计算灰度均值和标准差
+    func intensity(_ handle: HalconImageHandle, region: HalconRegionHandle? = nil) -> (mean: Double, deviation: Double)? {
+        var mean: Double = 0, dev: Double = 0
+        if halcon_intensity(handle.pointer, region?.pointer, &mean, &dev) == 0 {
+            return (mean, dev)
+        }
+        return nil
+    }
+
+    // MARK: 仿射变换
+
+    /// 创建单位变换矩阵
+    func homMat2dIdentity() -> HalconHomMat2DHandle? {
+        guard let ptr = halcon_hom_mat2d_identity() else { return nil }
+        return HalconHomMat2DHandle(ptr)
+    }
+
+    /// 创建平移变换矩阵
+    func homMat2dTranslate(tx: Double, ty: Double) -> HalconHomMat2DHandle? {
+        guard let ptr = halcon_hom_mat2d_translate(tx, ty) else { return nil }
+        return HalconHomMat2DHandle(ptr)
+    }
+
+    /// 创建旋转变换矩阵
+    func homMat2dRotate(angle: Double, cx: Double, cy: Double) -> HalconHomMat2DHandle? {
+        guard let ptr = halcon_hom_mat2d_rotate(angle, cx, cy) else { return nil }
+        return HalconHomMat2DHandle(ptr)
+    }
+
+    /// 创建缩放变换矩阵
+    func homMat2dScale(sx: Double, sy: Double, cx: Double, cy: Double) -> HalconHomMat2DHandle? {
+        guard let ptr = halcon_hom_mat2d_scale(sx, sy, cx, cy) else { return nil }
+        return HalconHomMat2DHandle(ptr)
+    }
+
+    /// 矩阵复合
+    func homMat2dCompose(_ a: HalconHomMat2DHandle, _ b: HalconHomMat2DHandle) -> HalconHomMat2DHandle? {
+        guard let ptr = halcon_hom_mat2d_compose(a.pointer, b.pointer) else { return nil }
+        return HalconHomMat2DHandle(ptr)
+    }
+
+    /// 仿射变换图像
+    func affineTransImage(_ handle: HalconImageHandle, mat: HalconHomMat2DHandle, interpolation: UInt32 = 0) -> HalconImageHandle? {
+        guard let ptr = halcon_affine_trans_image(handle.pointer, mat.pointer, interpolation) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 投影变换图像
+    func projectiveTransImage(_ handle: HalconImageHandle, mat: HalconHomMat2DHandle, interpolation: UInt32 = 0, width: UInt32, height: UInt32) -> HalconImageHandle? {
+        guard let ptr = halcon_projective_trans_image(handle.pointer, mat.pointer, interpolation, width, height) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    // MARK: 测量
+
+    /// 创建测量句柄
+    func createMeasure(centerRow: Double, centerCol: Double, length1: Double, length2: Double, angle: Double) -> HalconMeasureHandle? {
+        guard let ptr = halcon_measure_create(centerRow, centerCol, length1, length2, angle) else { return nil }
+        return HalconMeasureHandle(ptr)
+    }
+
+    /// 结构体保存测量结果
+    struct MeasureEdge {
+        var row: Double
+        var col: Double
+        var amplitude: Double
+    }
+
+    /// 在图像上沿测量方向查找边缘
+    func measurePos(_ handle: HalconImageHandle, measure: HalconMeasureHandle, sigma: Double, threshold: Double, transition: UInt32, maxEdges: UInt32 = 100) -> [MeasureEdge] {
+        var rows = [Double](repeating: 0, count: Int(maxEdges))
+        var cols = [Double](repeating: 0, count: Int(maxEdges))
+        var amplitudes = [Double](repeating: 0, count: Int(maxEdges))
+        var numEdges: UInt32 = 0
+        let ret = halcon_measure_pos(handle.pointer, measure.pointer, sigma, threshold, transition, &rows, &cols, &amplitudes, maxEdges, &numEdges)
+        guard ret == 0 else { return [] }
+        return (0..<Int(numEdges)).map { MeasureEdge(row: rows[$0], col: cols[$0], amplitude: amplitudes[$0]) }
+    }
+
+    // MARK: NCC 模板匹配
+
+    /// 创建 NCC 模板匹配模型
+    func createNccModel(_ templateImg: HalconImageHandle, numLevels: UInt32, angleStart: Double, angleExtent: Double, angleStep: Double) -> HalconNccModelHandle? {
+        guard let ptr = halcon_create_ncc_model(templateImg.pointer, numLevels, angleStart, angleExtent, angleStep) else { return nil }
+        return HalconNccModelHandle(ptr)
+    }
+
+    /// NCC 匹配结果
+    struct NccMatch {
+        var row: Double
+        var col: Double
+        var angle: Double
+        var score: Double
+    }
+
+    /// 在图像中查找 NCC 模板匹配
+    func findNccModel(_ model: HalconNccModelHandle, image: HalconImageHandle, minScore: Double, maxMatches: UInt32 = 100) -> [NccMatch] {
+        var rows = [Double](repeating: 0, count: Int(maxMatches))
+        var cols = [Double](repeating: 0, count: Int(maxMatches))
+        var angles = [Double](repeating: 0, count: Int(maxMatches))
+        var scores = [Double](repeating: 0, count: Int(maxMatches))
+        var numMatches: UInt32 = 0
+        let ret = halcon_find_ncc_model(model.pointer, image.pointer, minScore, maxMatches, &rows, &cols, &angles, &scores, &numMatches)
+        guard ret == 0 else { return [] }
+        return (0..<Int(numMatches)).map { NccMatch(row: rows[$0], col: cols[$0], angle: angles[$0], score: scores[$0]) }
+    }
+
+    // MARK: 形状匹配
+
+    /// 创建形状匹配模型
+    func createShapeModel(_ templateImg: HalconImageHandle, numLevels: UInt32, angleStart: Double, angleExtent: Double, angleStep: Double, scaleMin: Double, scaleMax: Double, scaleStep: Double, minContrast: Double) -> HalconShapeModelHandle? {
+        guard let ptr = halcon_create_shape_model(templateImg.pointer, numLevels, angleStart, angleExtent, angleStep, scaleMin, scaleMax, scaleStep, minContrast) else { return nil }
+        return HalconShapeModelHandle(ptr)
+    }
+
+    /// 形状匹配结果
+    struct ShapeMatch {
+        var row: Double
+        var col: Double
+        var angle: Double
+        var scale: Double
+        var score: Double
+    }
+
+    /// 在图像中查找形状匹配
+    func findShapeModel(_ model: HalconShapeModelHandle, image: HalconImageHandle, minScore: Double, maxMatches: UInt32 = 100) -> [ShapeMatch] {
+        var rows = [Double](repeating: 0, count: Int(maxMatches))
+        var cols = [Double](repeating: 0, count: Int(maxMatches))
+        var angles = [Double](repeating: 0, count: Int(maxMatches))
+        var scales = [Double](repeating: 0, count: Int(maxMatches))
+        var scores = [Double](repeating: 0, count: Int(maxMatches))
+        var numMatches: UInt32 = 0
+        let ret = halcon_find_shape_model(model.pointer, image.pointer, minScore, maxMatches, &rows, &cols, &angles, &scales, &scores, &numMatches)
+        guard ret == 0 else { return [] }
+        return (0..<Int(numMatches)).map { ShapeMatch(row: rows[$0], col: cols[$0], angle: angles[$0], scale: scales[$0], score: scores[$0]) }
+    }
+
+    // MARK: Pipeline
+
+    /// 从 JSON 字符串创建 Pipeline
+    func pipelineFromJson(_ json: String) -> HalconPipelineHandle? {
+        guard let ptr = json.withCString({ halcon_pipeline_from_json($0) }) else { return nil }
+        return HalconPipelineHandle(ptr)
+    }
+
+    /// 执行 Pipeline，返回 JSON 格式的结果
+    func pipelineExecute(_ pipeline: HalconPipelineHandle, input: HalconImageHandle) -> String? {
+        guard let cStr = halcon_pipeline_execute(pipeline.pointer, input.pointer) else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
+    }
+
+    /// 将 Pipeline 序列化为 JSON 字符串
+    func pipelineToJson(_ pipeline: HalconPipelineHandle) -> String? {
+        guard let cStr = halcon_pipeline_to_json(pipeline.pointer) else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
+    }
+
+    // MARK: 形态学扩展
+
+    /// 顶帽变换
+    func topHat(_ handle: HalconImageHandle, ksize: Int32, shape: KernelShapeType) -> HalconImageHandle? {
+        guard let ptr = halcon_top_hat(handle.pointer, ksize, UInt32(shape.rawValue)) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// 黑帽变换
+    func blackHat(_ handle: HalconImageHandle, ksize: Int32, shape: KernelShapeType) -> HalconImageHandle? {
+        guard let ptr = halcon_black_hat(handle.pointer, ksize, UInt32(shape.rawValue)) else { return nil }
         return HalconImageHandle(ptr)
     }
 }

@@ -12,7 +12,7 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // 左侧：连接状态
+            // 左侧：连接状态 + Pipeline 执行时间
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
                     Circle().fill(state.isConnected ? greenColor : .red).frame(width: 6, height: 6)
@@ -20,6 +20,11 @@ struct StatusBar: View {
                 }
                 Text(String(format: "%.1f FPS", state.cameraFPS)).foregroundStyle(textColor)
                 Text("Frame: \(state.frameCount)")
+                if state.lastPipelineExecutionTime > 0 {
+                    Text("|").foregroundStyle(dimColor)
+                    Text(String(format: "Pipeline: %.1fms", state.lastPipelineExecutionTime))
+                        .foregroundStyle(textColor)
+                }
             }
 
             Spacer()
@@ -34,12 +39,19 @@ struct StatusBar: View {
                         .foregroundStyle(state.inspectionStats.overallPass ? greenColor : .red)
                 }
                 Text("Pass: \(state.inspectionStats.passCount) | Fail: \(state.inspectionStats.failCount) | Total: \(state.inspectionStats.totalCount)")
+                if state.inspectionStats.totalCount > 0 {
+                    Text("(\(state.inspectionStats.passRateString))")
+                        .foregroundStyle(state.inspectionStats.passRate >= 0.9 ? greenColor : .red)
+                }
             }
 
             Spacer()
 
-            // 右侧：系统
+            // 右侧：ROI 数量 + 系统
             HStack(spacing: 12) {
+                if !state.rois.isEmpty {
+                    Text("ROIs: \(state.rois.count)").foregroundStyle(textColor)
+                }
                 Text("CPU: \(Int(state.cpuUsage))%")
                 Text("GPU: \(Int(state.gpuUsage))%")
                 Text("RAM: \(state.ramUsage)")
