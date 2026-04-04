@@ -604,4 +604,78 @@ void halcon_string_free(char *s);
  */
 char *halcon_pipeline_execute(const Pipeline *pipeline, const HImage *input);
 
+/**
+ * Load a deep learning model from the given path.
+ *
+ * `model_type`: 0=Classification, 1=ObjectDetection, 2=SemanticSegmentation,
+ *               3=InstanceSegmentation, 4=AnomalyDetection, 5=OCRDetection, 6=OCRRecognition
+ *
+ * `execution_provider`: 0=CPU, 1=CUDA(device 0), 2=CoreML(Neural Engine), 3=Auto
+ *
+ * Returns an opaque `DLModel` pointer. Must be freed with `halcon_dl_model_free`.
+ */
+DLModel *halcon_dl_model_load(const char *path,
+                              uint32_t model_type,
+                              uint32_t execution_provider,
+                              uint32_t input_width,
+                              uint32_t input_height);
+
+/**
+ * Free a `DLModel`.
+ */
+void halcon_dl_model_free(DLModel *model);
+
+/**
+ * Set class names on a loaded model.
+ *
+ * `names` is an array of `count` C strings.
+ */
+void halcon_dl_model_set_class_names(DLModel *model, const char *const *names, uint32_t count);
+
+/**
+ * Classify an image. Returns a JSON string with results.
+ *
+ * The caller must free the returned string with `halcon_string_free`.
+ */
+char *halcon_dl_classify(const DLModel *model, const HImage *image, uint32_t top_k);
+
+/**
+ * Detect objects in an image. Returns a JSON string with detections.
+ *
+ * The caller must free the returned string with `halcon_string_free`.
+ */
+char *halcon_dl_detect(const DLModel *model,
+                       const HImage *image,
+                       float conf_threshold,
+                       float nms_threshold);
+
+/**
+ * Run semantic segmentation. Returns a Mono8 label image.
+ *
+ * Each pixel value is the class ID (0..num_classes-1).
+ * The caller must free the returned image with `halcon_image_free`.
+ */
+HImage *halcon_dl_segment(const DLModel *model, const HImage *image);
+
+/**
+ * Detect anomaly in an image. Returns a JSON string with score and is_anomalous.
+ *
+ * The caller must free the returned string with `halcon_string_free`.
+ */
+char *halcon_dl_detect_anomaly(const DLModel *model, const HImage *image, float threshold);
+
+/**
+ * Generate an anomaly heatmap image (Rgb24).
+ *
+ * The caller must free the returned image with `halcon_image_free`.
+ */
+HImage *halcon_dl_anomaly_heatmap(const DLModel *model, const HImage *image, float threshold);
+
+/**
+ * Query available inference backends. Returns a JSON array string.
+ *
+ * The caller must free the returned string with `halcon_string_free`.
+ */
+char *halcon_dl_available_backends(void);
+
 #endif  /* HALCON_FFI_H */

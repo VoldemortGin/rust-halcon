@@ -14,6 +14,7 @@ typedef struct MeasureHandle MeasureHandle;
 typedef struct NccModel NccModel;
 typedef struct ShapeModel ShapeModel;
 typedef struct Pipeline Pipeline;
+typedef struct DLModel DLModel;
 
 #include "../../../crates/halcon-ffi/include/halcon_ffi.h"
 

@@ -31,6 +31,7 @@ pub mod ffi_transform;
 pub mod ffi_measure;
 pub mod ffi_matching;
 pub mod ffi_pipeline;
+pub mod ffi_deep_learning;
 
 // === 线程局部错误存储 ===
 

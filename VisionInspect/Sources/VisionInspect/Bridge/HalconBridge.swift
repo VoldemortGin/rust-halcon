@@ -208,6 +208,19 @@ final class HalconPipelineHandle {
     }
 }
 
+/// Deep learning model handle - wraps DLModel opaque pointer
+final class HalconDLModelHandle {
+    let pointer: OpaquePointer
+
+    init(_ pointer: OpaquePointer) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        halcon_dl_model_free(pointer)
+    }
+}
+
 // MARK: - HalconBridge
 
 /// Rust FFI 桥接单例，提供完整的图像处理 API
@@ -778,5 +791,88 @@ final class HalconBridge {
     func blackHat(_ handle: HalconImageHandle, ksize: Int32, shape: KernelShapeType) -> HalconImageHandle? {
         guard let ptr = halcon_black_hat(handle.pointer, ksize, UInt32(shape.rawValue)) else { return nil }
         return HalconImageHandle(ptr)
+    }
+
+    // MARK: Deep Learning
+
+    /// Load a deep learning model
+    /// - Parameters:
+    ///   - path: Path to the model file (e.g. .onnx)
+    ///   - modelType: 0=Classification, 1=ObjectDetection, 2=SemanticSeg, 3=InstanceSeg, 4=AnomalyDetection, 5=OCRDetection, 6=OCRRecognition
+    ///   - executionProvider: 0=CPU, 1=CUDA, 2=CoreML, 3=Auto
+    ///   - inputWidth: Model input width
+    ///   - inputHeight: Model input height
+    func loadDLModel(path: String, modelType: UInt32, executionProvider: UInt32,
+                     inputWidth: UInt32, inputHeight: UInt32) -> HalconDLModelHandle? {
+        guard let ptr = path.withCString({ halcon_dl_model_load($0, modelType, executionProvider, inputWidth, inputHeight) }) else {
+            return nil
+        }
+        return HalconDLModelHandle(ptr)
+    }
+
+    /// Set class names on a loaded DL model
+    func dlSetClassNames(model: HalconDLModelHandle, names: [String]) {
+        // Convert Swift strings to C strings
+        var cStrings = names.map { strdup($0) }
+        cStrings.withUnsafeMutableBufferPointer { buffer in
+            buffer.baseAddress?.withMemoryRebound(to: Optional<UnsafePointer<CChar>>.self, capacity: names.count) { ptr in
+                halcon_dl_model_set_class_names(model.pointer, ptr, UInt32(names.count))
+            }
+        }
+        // Free the C strings
+        for ptr in cStrings {
+            free(ptr)
+        }
+    }
+
+    /// Classify an image using a loaded classification model
+    /// - Returns: JSON string with classification results, or nil on failure
+    func dlClassify(model: HalconDLModelHandle, image: HalconImageHandle, topK: UInt32) -> String? {
+        guard let cStr = halcon_dl_classify(model.pointer, image.pointer, topK) else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
+    }
+
+    /// Detect objects in an image
+    /// - Returns: JSON string with detection results, or nil on failure
+    func dlDetect(model: HalconDLModelHandle, image: HalconImageHandle,
+                  confThreshold: Float, nmsThreshold: Float) -> String? {
+        guard let cStr = halcon_dl_detect(model.pointer, image.pointer, confThreshold, nmsThreshold) else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
+    }
+
+    /// Run semantic segmentation, returns a Mono8 label image
+    func dlSegment(model: HalconDLModelHandle, image: HalconImageHandle) -> HalconImageHandle? {
+        guard let ptr = halcon_dl_segment(model.pointer, image.pointer) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// Detect anomaly in an image
+    /// - Returns: JSON string with anomaly score and is_anomalous flag, or nil on failure
+    func dlDetectAnomaly(model: HalconDLModelHandle, image: HalconImageHandle,
+                         threshold: Float) -> String? {
+        guard let cStr = halcon_dl_detect_anomaly(model.pointer, image.pointer, threshold) else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
+    }
+
+    /// Generate an anomaly heatmap image (Rgb24)
+    func dlAnomalyHeatmap(model: HalconDLModelHandle, image: HalconImageHandle,
+                          threshold: Float) -> HalconImageHandle? {
+        guard let ptr = halcon_dl_anomaly_heatmap(model.pointer, image.pointer, threshold) else { return nil }
+        return HalconImageHandle(ptr)
+    }
+
+    /// Query available DL inference backends
+    /// - Returns: JSON string with backend information, or nil on failure
+    func dlAvailableBackends() -> String? {
+        guard let cStr = halcon_dl_available_backends() else { return nil }
+        let result = String(cString: cStr)
+        halcon_string_free(cStr)
+        return result
     }
 }

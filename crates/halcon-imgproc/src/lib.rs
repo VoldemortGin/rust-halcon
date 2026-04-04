@@ -5,13 +5,17 @@
 
 mod convert;
 
+pub mod color;
 pub mod arithmetic;
 pub mod classify;
 pub mod calibration;
 pub mod code_reader;
 pub mod contours;
 pub mod edge;
+pub mod fft;
 pub mod filter;
+pub mod hough;
+pub mod subpix_edge;
 pub mod histogram;
 pub mod matching;
 pub mod measure;
@@ -25,8 +29,9 @@ pub mod vision3d;
 // 导出常用函数
 pub use code_reader::{detect_codes, find_bar_code, find_data_matrix, find_qr_code, CodeResult, CodeType};
 pub use calibration::{
-    calibrate_camera, find_checkerboard, find_circle_grid, image_to_world, undistort_image,
-    world_to_image, CalibrationResult, CameraParameters, CameraPose,
+    calibrate_camera, compose_poses, find_checkerboard, find_circle_grid, hand_eye_calibration,
+    image_to_world, invert_pose, pose_to_hom_mat, undistort_image, world_to_image,
+    CalibrationResult, CameraParameters, CameraPose, HandEyeMethod, HandEyeResult, HandEyeSetup,
 };
 pub use arithmetic::{
     abs_diff_image, add_image, and_image, invert_image, max_image, min_image, mult_image,
@@ -35,7 +40,13 @@ pub use arithmetic::{
 pub use contours::{find_contours, equalize_hist, RetrievalMode};
 pub use histogram::{gray_histo, gray_histo_full, gray_histo_range, intensity, mean_gray, min_max_gray};
 pub use edge::{canny, laplacian, sobel};
+pub use hough::{hough_circles, hough_line_accumulator, hough_line_segments, hough_lines, HoughCircleMethod};
+pub use fft::{
+    fft_band_pass, fft_high_pass, fft_image, fft_low_pass, fft_magnitude, fft_phase,
+    frequency_filter, ifft_image, FrequencyFilter, FrequencyImage,
+};
 pub use filter::{bilateral_filter, gaussian_blur, mean_blur, median_blur};
+pub use subpix_edge::{edges_sub_pix, edges_sub_pix_canny, threshold_sub_pix};
 pub use morphology::{black_hat, closing, dilate, erode, opening, top_hat, KernelShape};
 pub use matching::{
     build_gradient_map, non_max_suppression, MatchResult, NccModel, ShapeModel,
@@ -53,3 +64,8 @@ pub use transform::{
 };
 pub use classify::{ClassificationResult, ClassifierKnn, ClassifierMlp};
 pub use vision3d::{fit_plane, height_threshold, subtract_plane, stereo_disparity};
+pub use color::{
+    bgr_to_rgb, compose3, count_channels, decompose3, gray_to_rgb, hsl_to_rgb, hsv_to_rgb,
+    lab_to_rgb, rgb_to_bgr, rgb_to_gray, rgb_to_hsl, rgb_to_hsv, rgb_to_lab, rgb_to_ycrcb,
+    rgb_to_yuv, ycrcb_to_rgb, yuv_to_rgb,
+};

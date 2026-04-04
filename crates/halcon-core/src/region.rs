@@ -1,3 +1,5 @@
+use crate::contour::{HContour, Point2D};
+use crate::geometry::{self, Circle2D, Ellipse2D, RotatedRect2D};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -429,6 +431,152 @@ impl HRegion {
         }
         0.5 * (2.0 * mu11).atan2(denom)
     }
+
+    // --- 凸包与外接形状 ---
+
+    /// 提取区域边界像素坐标（凸包/拟合的输入）
+    ///
+    /// 对每个 run，取左右端点。坐标使用像素中心。
+    fn boundary_points(&self) -> Vec<Point2D> {
+        if self.runs.is_empty() {
+            return Vec::new();
+        }
+        let mut points = Vec::with_capacity(self.runs.len() * 2);
+        for run in &self.runs {
+            // (col, row) 对应 (x, y)
+            points.push(Point2D::new(run.col_start as f64, run.row as f64));
+            if run.col_end != run.col_start {
+                points.push(Point2D::new(run.col_end as f64, run.row as f64));
+            }
+        }
+        points
+    }
+
+    /// 提取区域边界像素坐标（使用像素边界而非中心，用于面积精确计算）
+    ///
+    /// 每个像素占据 [col-0.5, col+0.5] x [row-0.5, row+0.5]。
+    /// 对每个 run，生成四个角点以覆盖完整像素范围。
+    fn boundary_points_pixel_extent(&self) -> Vec<Point2D> {
+        if self.runs.is_empty() {
+            return Vec::new();
+        }
+        let mut points = Vec::with_capacity(self.runs.len() * 4);
+        for run in &self.runs {
+            let y_lo = run.row as f64 - 0.5;
+            let y_hi = run.row as f64 + 0.5;
+            let x_lo = run.col_start as f64 - 0.5;
+            let x_hi = run.col_end as f64 + 0.5;
+            points.push(Point2D::new(x_lo, y_lo));
+            points.push(Point2D::new(x_hi, y_lo));
+            points.push(Point2D::new(x_lo, y_hi));
+            points.push(Point2D::new(x_hi, y_hi));
+        }
+        points
+    }
+
+    /// 凸包轮廓
+    pub fn convex_hull_contour(&self) -> HContour {
+        let pts = self.boundary_points();
+        let hull = geometry::convex_hull(&pts);
+        HContour::from_points(hull, true)
+    }
+
+    /// 凸包区域（填充）
+    ///
+    /// 使用像素边界坐标计算凸包，然后扫描线填充。
+    pub fn convex_hull_region(&self) -> HRegion {
+        let hull = geometry::convex_hull(&self.boundary_points_pixel_extent());
+        if hull.len() < 3 {
+            return self.clone();
+        }
+        polygon_to_region(&hull)
+    }
+
+    /// 最小外接圆
+    pub fn min_enclosing_circle(&self) -> Option<Circle2D> {
+        let pts = self.boundary_points_pixel_extent();
+        geometry::min_enclosing_circle(&pts)
+    }
+
+    /// 最小面积外接矩形
+    pub fn min_area_rect(&self) -> Option<RotatedRect2D> {
+        let pts = self.boundary_points_pixel_extent();
+        geometry::min_area_rect(&pts)
+    }
+
+    /// 椭圆拟合
+    pub fn ellipse_fit(&self) -> Option<Ellipse2D> {
+        let pts = self.boundary_points();
+        geometry::fit_ellipse_least_squares(&pts)
+    }
+
+    /// 凸度 = area / convex_hull_area
+    ///
+    /// 凸形区域为 1.0，凹形区域 < 1.0。
+    pub fn convexity(&self) -> f64 {
+        let area = self.area() as f64;
+        if area == 0.0 {
+            return 0.0;
+        }
+        let hull_area = self.convex_hull_region().area() as f64;
+        if hull_area == 0.0 {
+            return 0.0;
+        }
+        area / hull_area
+    }
+}
+
+/// 将凸多边形（逆时针顶点）转换为 RLE 区域
+fn polygon_to_region(vertices: &[Point2D]) -> HRegion {
+    if vertices.is_empty() {
+        return HRegion::empty();
+    }
+
+    // 找 y(row) 范围
+    let min_y = vertices
+        .iter()
+        .map(|p| p.y.floor() as i64)
+        .min()
+        .unwrap();
+    let max_y = vertices
+        .iter()
+        .map(|p| p.y.ceil() as i64)
+        .max()
+        .unwrap();
+
+    let n = vertices.len();
+    let mut runs = Vec::new();
+
+    for row in min_y..=max_y {
+        let y = row as f64;
+        // 扫描线与多边形的交点
+        let mut intersections = Vec::new();
+        for i in 0..n {
+            let j = (i + 1) % n;
+            let (y0, y1) = (vertices[i].y, vertices[j].y);
+            let (x0, x1) = (vertices[i].x, vertices[j].x);
+
+            if (y0 <= y && y1 > y) || (y1 <= y && y0 > y) {
+                let t = (y - y0) / (y1 - y0);
+                intersections.push(x0 + t * (x1 - x0));
+            }
+        }
+
+        intersections.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+        // 配对填充
+        let mut i = 0;
+        while i + 1 < intersections.len() {
+            let col_start = intersections[i].ceil().max(0.0) as u32;
+            let col_end = intersections[i + 1].floor() as u32;
+            if row >= 0 && col_start <= col_end {
+                runs.push(Run::new(row as u32, col_start, col_end));
+            }
+            i += 2;
+        }
+    }
+
+    HRegion::from_runs(runs)
 }
 
 // --- Union-Find 数据结构（用于连通域分析）---
@@ -830,6 +978,64 @@ mod tests {
         let selected = select_shape(&regions, ShapeFeature::Area, 50.0, 200.0);
         assert_eq!(selected.len(), 1);
         assert_eq!(selected[0].area(), 100);
+    }
+
+    #[test]
+    fn test_convexity_rectangle() {
+        // 矩形是凸形，convexity 应该约 1.0
+        let r = HRegion::rectangle(0, 0, 9, 9);
+        let c = r.convexity();
+        assert!(
+            (c - 1.0).abs() < 0.1,
+            "rectangle convexity = {}",
+            c
+        );
+    }
+
+    #[test]
+    fn test_convexity_l_shape() {
+        // L 形 < 1.0
+        let vert = HRegion::rectangle(0, 0, 9, 2);
+        let horiz = HRegion::rectangle(7, 0, 9, 9);
+        let l_shape = vert.union(&horiz);
+        let c = l_shape.convexity();
+        assert!(c < 0.9, "L-shape convexity = {} (should be < 0.9)", c);
+        assert!(c > 0.0, "L-shape convexity = {} (should be > 0)", c);
+    }
+
+    #[test]
+    fn test_convex_hull_contour() {
+        let r = HRegion::rectangle(0, 0, 4, 4);
+        let hull = r.convex_hull_contour();
+        assert!(hull.is_closed());
+        // 矩形的凸包应该是 4 个顶点
+        assert!(
+            hull.len() == 4,
+            "rectangle hull should have 4 vertices, got {}",
+            hull.len()
+        );
+    }
+
+    #[test]
+    fn test_region_min_enclosing_circle() {
+        let r = HRegion::rectangle(0, 0, 9, 9);
+        let circle = r.min_enclosing_circle().unwrap();
+        // 10x10 矩形, 对角线 = sqrt(81+81) = 9*sqrt(2)
+        // 圆心应该大约在 (4.5, 4.5), 半径约 9*sqrt(2)/2
+        assert!((circle.center.x - 4.5).abs() < 1.0, "cx = {}", circle.center.x);
+        assert!((circle.center.y - 4.5).abs() < 1.0, "cy = {}", circle.center.y);
+    }
+
+    #[test]
+    fn test_region_min_area_rect() {
+        let r = HRegion::rectangle(0, 0, 9, 19);
+        let rect = r.min_area_rect().unwrap();
+        // 10x20 矩形的最小面积矩形面积应该约 200
+        assert!(
+            (rect.area() - 200.0).abs() < 20.0,
+            "min area rect area = {}",
+            rect.area()
+        );
     }
 
     #[test]
