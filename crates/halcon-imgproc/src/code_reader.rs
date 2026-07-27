@@ -393,6 +393,7 @@ mod tests {
         HImage::new(&data, w, h, stride, PixelFormat::Mono8).unwrap()
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_find_qr_code_blank_image() {
         let img = blank_mono8(100, 100);
@@ -400,6 +401,7 @@ mod tests {
         assert!(results.is_empty(), "空白图像不应检测到 QR 码");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_find_qr_code_bgr_image() {
         let img = blank_bgr(200, 200);
@@ -407,6 +409,7 @@ mod tests {
         assert!(results.is_empty(), "空白 BGR 图像不应检测到 QR 码");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_find_bar_code_blank_image() {
         let img = blank_mono8(100, 100);
@@ -414,6 +417,7 @@ mod tests {
         assert!(results.is_empty(), "空白图像不应检测到条码");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_find_bar_code_uniform_white() {
         let img = uniform_gray(200, 200, 255);
@@ -421,6 +425,7 @@ mod tests {
         assert!(results.is_empty(), "纯白图像不应检测到条码");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_find_data_matrix_blank_image() {
         let img = blank_mono8(100, 100);
@@ -428,6 +433,7 @@ mod tests {
         assert!(results.is_empty(), "空白图像不应检测到 Data Matrix");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_detect_codes_blank_image() {
         let img = blank_mono8(100, 100);
@@ -435,6 +441,7 @@ mod tests {
         assert!(results.is_empty(), "空白图像不应检测到任何码");
     }
 
+    // smoke test: verifies no crash on blank input
     #[test]
     fn test_detect_codes_bgr_image() {
         let img = blank_bgr(150, 150);
@@ -494,5 +501,249 @@ mod tests {
         assert_eq!(h, 10);
         assert_eq!(pixels.len(), 100);
         assert!(pixels.iter().all(|&p| p == 0));
+    }
+
+    // ---- Helper: convert rxing BitMatrix to a scaled Mono8 HImage with quiet zone ----
+
+    /// Renders a `BitMatrix` into a Mono8 `HImage`.
+    ///
+    /// Each module is scaled to `scale x scale` pixels and a `quiet_zone`-module
+    /// white border is added around the code. The resulting image is large enough
+    /// for the detectors to work reliably.
+    fn bitmatrix_to_himage(
+        bm: &rxing::common::BitMatrix,
+        scale: u32,
+        quiet_zone: u32,
+    ) -> HImage {
+        let bm_w = bm.width();
+        let bm_h = bm.height();
+        let img_w = (bm_w + 2 * quiet_zone) * scale;
+        let img_h = (bm_h + 2 * quiet_zone) * scale;
+
+        // Start with all-white (255)
+        let mut pixels = vec![255u8; (img_w * img_h) as usize];
+
+        for by in 0..bm_h {
+            for bx in 0..bm_w {
+                if bm.get(bx, by) {
+                    // Black module
+                    let px0 = ((bx + quiet_zone) * scale) as usize;
+                    let py0 = ((by + quiet_zone) * scale) as usize;
+                    for dy in 0..scale as usize {
+                        for dx in 0..scale as usize {
+                            pixels[(py0 + dy) * img_w as usize + (px0 + dx)] = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        HImage::new(&pixels, img_w, img_h, img_w, PixelFormat::Mono8).unwrap()
+    }
+
+    // ---- Real correctness tests using rxing encoding + decoding round-trip ----
+
+    #[test]
+    fn test_find_bar_code_real() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "Hello123";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::CODE_128, 0, 0)
+            .expect("Code128 encoding failed");
+
+        // Scale up so the decoder can find it (scale=4, quiet_zone=10)
+        let img = bitmatrix_to_himage(&bitmatrix, 4, 10);
+
+        let results = find_bar_code(&img).expect("find_bar_code failed");
+        assert!(
+            !results.is_empty(),
+            "Should detect at least one barcode in the generated image"
+        );
+        let decoded = &results[0].data;
+        assert_eq!(
+            decoded, content,
+            "Decoded barcode text should match the encoded content"
+        );
+        assert!(matches!(results[0].code_type, CodeType::BarCode));
+    }
+
+    #[test]
+    fn test_find_data_matrix_real() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "DataMatrix Test 42";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::DATA_MATRIX, 0, 0)
+            .expect("DataMatrix encoding failed");
+
+        let img = bitmatrix_to_himage(&bitmatrix, 6, 10);
+
+        let results = find_data_matrix(&img).expect("find_data_matrix failed");
+        assert!(
+            !results.is_empty(),
+            "Should detect at least one Data Matrix in the generated image"
+        );
+        assert_eq!(
+            results[0].data, content,
+            "Decoded Data Matrix text should match the encoded content"
+        );
+        assert!(matches!(results[0].code_type, CodeType::DataMatrix));
+    }
+
+    #[test]
+    fn test_find_qr_code_real() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "Hello Halcon";
+        let writer = MultiFormatWriter::default();
+        // QR code: encode at 0x0 to get minimum size, then scale up
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::QR_CODE, 0, 0)
+            .expect("QR code encoding failed");
+
+        // Use the rxing-decoded path (find_qr_code uses OpenCV QRCodeDetector,
+        // which may need higher resolution). Scale=8, quiet_zone=4 gives a
+        // crisp image the OpenCV detector can handle.
+        let img = bitmatrix_to_himage(&bitmatrix, 8, 4);
+
+        let results = find_qr_code(&img).expect("find_qr_code failed");
+        assert!(
+            !results.is_empty(),
+            "Should detect at least one QR code in the generated image"
+        );
+        assert_eq!(
+            results[0].data, content,
+            "Decoded QR text should match the encoded content"
+        );
+        assert!(matches!(results[0].code_type, CodeType::QRCode));
+    }
+
+    #[test]
+    fn test_detect_codes_finds_qr() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "detect_codes test";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::QR_CODE, 0, 0)
+            .expect("QR code encoding failed");
+
+        let img = bitmatrix_to_himage(&bitmatrix, 8, 4);
+
+        let results = detect_codes(&img).expect("detect_codes failed");
+        // detect_codes tries QR, barcode, and DataMatrix. At minimum the QR
+        // detector (OpenCV) should find the code.
+        let qr_results: Vec<_> = results
+            .iter()
+            .filter(|r| matches!(r.code_type, CodeType::QRCode))
+            .collect();
+        assert!(
+            !qr_results.is_empty(),
+            "detect_codes should find the QR code via at least one detector"
+        );
+        assert_eq!(
+            qr_results[0].data, content,
+            "detect_codes decoded text should match"
+        );
+    }
+
+    #[test]
+    fn test_qr_code_position() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "position check";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::QR_CODE, 0, 0)
+            .expect("QR code encoding failed");
+
+        let img = bitmatrix_to_himage(&bitmatrix, 8, 4);
+        let img_w = img.width() as f64;
+        let img_h = img.height() as f64;
+
+        let results = find_qr_code(&img).expect("find_qr_code failed");
+        assert!(!results.is_empty(), "Should detect a QR code");
+
+        let center = &results[0].center;
+        // The code is centered in the image (the quiet zone is symmetric).
+        // Allow generous tolerance: center should be within 30% of image center.
+        let cx = img_w / 2.0;
+        let cy = img_h / 2.0;
+        let tolerance_x = img_w * 0.3;
+        let tolerance_y = img_h * 0.3;
+        assert!(
+            (center.x - cx).abs() < tolerance_x,
+            "QR center x={} should be near image center x={} (tolerance={})",
+            center.x,
+            cx,
+            tolerance_x,
+        );
+        assert!(
+            (center.y - cy).abs() < tolerance_y,
+            "QR center y={} should be near image center y={} (tolerance={})",
+            center.y,
+            cy,
+            tolerance_y,
+        );
+
+        // Also verify corners are present (QR codes report 4 corner points)
+        assert!(
+            !results[0].corners.is_empty(),
+            "QR code result should include corner points"
+        );
+    }
+
+    #[test]
+    fn test_find_bar_code_ean13_real() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        // EAN-13 requires exactly 12 digits (13th is check digit, auto-computed)
+        let content = "5901234123457";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::EAN_13, 0, 0)
+            .expect("EAN-13 encoding failed");
+
+        let img = bitmatrix_to_himage(&bitmatrix, 4, 10);
+
+        let results = find_bar_code(&img).expect("find_bar_code failed");
+        assert!(
+            !results.is_empty(),
+            "Should detect an EAN-13 barcode in the generated image"
+        );
+        assert_eq!(
+            results[0].data, content,
+            "Decoded EAN-13 text should match the encoded content"
+        );
+    }
+
+    #[test]
+    fn test_detect_codes_finds_barcode() {
+        use rxing::{BarcodeFormat, MultiFormatWriter, Writer};
+
+        let content = "DetectMe99";
+        let writer = MultiFormatWriter::default();
+        let bitmatrix = writer
+            .encode(content, &BarcodeFormat::CODE_128, 0, 0)
+            .expect("Code128 encoding failed");
+
+        let img = bitmatrix_to_himage(&bitmatrix, 4, 10);
+
+        let results = detect_codes(&img).expect("detect_codes failed");
+        let bar_results: Vec<_> = results
+            .iter()
+            .filter(|r| matches!(r.code_type, CodeType::BarCode))
+            .collect();
+        assert!(
+            !bar_results.is_empty(),
+            "detect_codes should find the barcode"
+        );
+        assert_eq!(
+            bar_results[0].data, content,
+            "detect_codes barcode decoded text should match"
+        );
     }
 }

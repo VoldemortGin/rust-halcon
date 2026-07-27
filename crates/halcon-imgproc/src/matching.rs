@@ -3,10 +3,10 @@
 //! - `NccModel`: Normalized Cross-Correlation matching with optional rotation search.
 //! - `ShapeModel`: Edge direction-based shape matching with rotation and scale search.
 
-use crate::convert::{himage_to_mat, mat_to_himage};
+use crate::convert::himage_to_mat;
 use halcon_core::{HContour, HImage, HResult, HalconError, PixelFormat, Point2D};
 use opencv::core::{
-    self, Mat, MatTraitConst, Point, Scalar, Size, CV_64FC1, BORDER_DEFAULT,
+    self, Mat, MatTraitConst, Scalar, Size, CV_64FC1, BORDER_DEFAULT,
 };
 use opencv::imgproc;
 use opencv::prelude::MatTrait;

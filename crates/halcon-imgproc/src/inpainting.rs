@@ -70,30 +70,76 @@ mod tests {
 
     #[test]
     fn test_inpaint_output_dimensions() {
-        // Create a 64x64 gray image
-        let img = HImage::zeros(64, 64, PixelFormat::Mono8).unwrap();
-        // Create a mask with a small inpainted region
+        // Create a 64x64 image filled with value 128
+        let img_data = vec![128u8; 64 * 64];
+
+        // Create a damaged version with a 10x10 black hole in the center
+        let mut damaged_data = img_data.clone();
+        for r in 27..37 {
+            for c in 27..37 {
+                damaged_data[r * 64 + c] = 0;
+            }
+        }
+        let damaged_img = HImage::new(&damaged_data, 64, 64, 64, PixelFormat::Mono8).unwrap();
+
+        // Create a mask marking the damaged region
         let mut mask_data = vec![0u8; 64 * 64];
-        // Mark center 4x4 as inpaint area
-        for r in 30..34 {
-            for c in 30..34 {
+        for r in 27..37 {
+            for c in 27..37 {
                 mask_data[r * 64 + c] = 255;
             }
         }
         let mask = HImage::new(&mask_data, 64, 64, 64, PixelFormat::Mono8).unwrap();
 
-        let result = inpaint(&img, &mask, 3.0, InpaintMethod::Telea).unwrap();
+        let result = inpaint(&damaged_img, &mask, 3.0, InpaintMethod::Telea).unwrap();
         assert_eq!(result.width(), 64);
         assert_eq!(result.height(), 64);
+
+        // Verify that inpainted center pixels have been restored to reasonable values
+        let result_data = result.data();
+        let center_pixel = result_data[32 * 64 + 32];
+        assert!(
+            center_pixel > 50,
+            "Inpainted center pixel should be close to 128, got {}",
+            center_pixel
+        );
     }
 
     #[test]
     fn test_inpaint_navier_stokes() {
-        let img = HImage::zeros(32, 32, PixelFormat::Mono8).unwrap();
-        let mask = HImage::zeros(32, 32, PixelFormat::Mono8).unwrap();
-        let result = inpaint(&img, &mask, 5.0, InpaintMethod::NavierStokes).unwrap();
-        assert_eq!(result.width(), 32);
-        assert_eq!(result.height(), 32);
+        // Create a 64x64 image filled with value 128
+        let img_data = vec![128u8; 64 * 64];
+
+        // Create a damaged version with a 10x10 black hole in the center
+        let mut damaged_data = img_data.clone();
+        for r in 27..37 {
+            for c in 27..37 {
+                damaged_data[r * 64 + c] = 0;
+            }
+        }
+        let damaged_img = HImage::new(&damaged_data, 64, 64, 64, PixelFormat::Mono8).unwrap();
+
+        // Create a mask marking the damaged region
+        let mut mask_data = vec![0u8; 64 * 64];
+        for r in 27..37 {
+            for c in 27..37 {
+                mask_data[r * 64 + c] = 255;
+            }
+        }
+        let mask = HImage::new(&mask_data, 64, 64, 64, PixelFormat::Mono8).unwrap();
+
+        let result = inpaint(&damaged_img, &mask, 5.0, InpaintMethod::NavierStokes).unwrap();
+        assert_eq!(result.width(), 64);
+        assert_eq!(result.height(), 64);
+
+        // Verify that center pixels are no longer 0 (should be close to 128)
+        let result_data = result.data();
+        let center_pixel = result_data[32 * 64 + 32];
+        assert!(
+            center_pixel > 50,
+            "Inpainted center pixel should be close to 128, got {}",
+            center_pixel
+        );
     }
 
     #[test]

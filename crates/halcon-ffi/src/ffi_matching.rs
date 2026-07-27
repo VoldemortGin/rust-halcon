@@ -183,3 +183,185 @@ pub extern "C" fn halcon_find_shape_model(
         Ok::<i32, halcon_core::HalconError>(0)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::*;
+
+    /// Helper: create a Mono8 image of given size filled with `fill_val`,
+    /// then draw a bright rectangle [r1..r2, c1..c2] with value `rect_val`.
+    unsafe fn make_gray_with_rect(
+        width: u32,
+        height: u32,
+        fill_val: u8,
+        r1: u32,
+        c1: u32,
+        r2: u32,
+        c2: u32,
+        rect_val: u8,
+    ) -> *mut HImage {
+        let stride = width;
+        let mut pixels = vec![fill_val; (stride * height) as usize];
+        for r in r1..r2 {
+            for c in c1..c2 {
+                pixels[(r * stride + c) as usize] = rect_val;
+            }
+        }
+        let img = halcon_image_create(pixels.as_ptr(), width, height, stride, 0);
+        assert!(!img.is_null());
+        img
+    }
+
+    // ── 1. NCC model lifecycle + find ─────────────────────────────────────
+
+    #[test]
+    fn test_ncc_model_create_find_free() {
+        unsafe {
+            // Template: 40x40 with dark border, bright 30x30 center
+            let tmpl = make_gray_with_rect(40, 40, 30, 5, 5, 35, 35, 220);
+
+            // Scene: 200x200 dark, bright square placed at (row=60, col=80)
+            let scene = make_gray_with_rect(200, 200, 30, 60, 80, 90, 110, 220);
+
+            let model = halcon_create_ncc_model(
+                tmpl,
+                1,   // num_levels
+                0.0, // angle_start
+                0.0, // angle_extent
+                0.0, // angle_step (no rotation search)
+            );
+            assert!(!model.is_null(), "create_ncc_model should return non-null");
+
+            let mut rows = [0.0f64; 10];
+            let mut cols = [0.0f64; 10];
+            let mut angles = [0.0f64; 10];
+            let mut scores = [0.0f64; 10];
+            let mut num_matches = 0u32;
+
+            let ret = halcon_find_ncc_model(
+                model,
+                scene,
+                0.5, // min_score
+                10,  // max_matches
+                rows.as_mut_ptr(),
+                cols.as_mut_ptr(),
+                angles.as_mut_ptr(),
+                scores.as_mut_ptr(),
+                &mut num_matches,
+            );
+            assert_eq!(ret, 0, "find_ncc_model should succeed");
+            assert!(num_matches >= 1, "should find at least 1 match, got {num_matches}");
+
+            // Best match should be near the placed location
+            assert!(
+                (rows[0] - 75.0).abs() < 10.0,
+                "row mismatch: expected ~75, got {}",
+                rows[0]
+            );
+            assert!(
+                (cols[0] - 95.0).abs() < 10.0,
+                "col mismatch: expected ~95, got {}",
+                cols[0]
+            );
+
+            halcon_ncc_model_free(model);
+            halcon_image_free(scene);
+            halcon_image_free(tmpl);
+        }
+    }
+
+    // ── 2. Shape model lifecycle + find ───────────────────────────────────
+
+    #[test]
+    fn test_shape_model_create_find_free() {
+        unsafe {
+            // Template: white rectangle on black
+            let tmpl = make_gray_with_rect(40, 40, 0, 5, 5, 35, 35, 255);
+
+            // Scene: same rectangle at known position
+            let scene = make_gray_with_rect(200, 200, 0, 80, 60, 110, 90, 255);
+
+            let model = halcon_create_shape_model(
+                tmpl,
+                1,    // num_levels
+                0.0,  // angle_start
+                0.0,  // angle_extent
+                0.0,  // angle_step
+                1.0,  // scale_min
+                1.0,  // scale_max
+                0.0,  // scale_step
+                30.0, // min_contrast
+            );
+            assert!(!model.is_null(), "create_shape_model should return non-null");
+
+            let mut rows = [0.0f64; 10];
+            let mut cols = [0.0f64; 10];
+            let mut angles = [0.0f64; 10];
+            let mut scales = [0.0f64; 10];
+            let mut scores = [0.0f64; 10];
+            let mut num_matches = 0u32;
+
+            let ret = halcon_find_shape_model(
+                model,
+                scene,
+                0.3, // min_score
+                10,
+                rows.as_mut_ptr(),
+                cols.as_mut_ptr(),
+                angles.as_mut_ptr(),
+                scales.as_mut_ptr(),
+                scores.as_mut_ptr(),
+                &mut num_matches,
+            );
+            assert_eq!(ret, 0, "find_shape_model should succeed");
+            if num_matches > 0 {
+                assert!(scores[0] > 0.0, "score should be positive");
+            }
+
+            halcon_shape_model_free(model);
+            halcon_image_free(scene);
+            halcon_image_free(tmpl);
+        }
+    }
+
+    // ── 3. null pointer safety ────────────────────────────────────────────
+
+    #[test]
+    fn test_ncc_model_free_null() {
+        halcon_ncc_model_free(std::ptr::null_mut()); // should not crash
+    }
+
+    #[test]
+    fn test_shape_model_free_null() {
+        halcon_shape_model_free(std::ptr::null_mut()); // should not crash
+    }
+
+    #[test]
+    fn test_create_ncc_model_null_image() {
+        let model = halcon_create_ncc_model(std::ptr::null(), 1, 0.0, 0.0, 0.0);
+        assert!(model.is_null(), "null image should return null model");
+    }
+
+    #[test]
+    fn test_find_ncc_model_null_returns_error() {
+        let mut rows = [0.0f64; 10];
+        let mut cols = [0.0f64; 10];
+        let mut angles = [0.0f64; 10];
+        let mut scores = [0.0f64; 10];
+        let mut num_matches = 0u32;
+
+        let ret = halcon_find_ncc_model(
+            std::ptr::null(),
+            std::ptr::null(),
+            0.5,
+            10,
+            rows.as_mut_ptr(),
+            cols.as_mut_ptr(),
+            angles.as_mut_ptr(),
+            scores.as_mut_ptr(),
+            &mut num_matches,
+        );
+        assert_eq!(ret, -1);
+    }
+}

@@ -143,3 +143,123 @@ pub extern "C" fn halcon_intensity(
         Ok::<i32, halcon_core::HalconError>(0)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::ffi_image::*;
+    use crate::ffi_region::*;
+
+    use super::*;
+
+    /// Create a 10x10 Mono8 image where every pixel is 128.
+    fn make_uniform_128_image() -> *mut HImage {
+        let width: u32 = 10;
+        let height: u32 = 10;
+        let data = vec![128u8; (width * height) as usize];
+        halcon_image_create(data.as_ptr(), width, height, width, 0)
+    }
+
+    /// Create a full-image region by thresholding 0..=255 (selects all pixels).
+    fn make_full_region(img: *const HImage) -> *mut HRegion {
+        halcon_threshold_to_region(img, 0, 255)
+    }
+
+    #[test]
+    fn test_gray_histo_uniform() {
+        let img = make_uniform_128_image();
+        assert!(!img.is_null());
+
+        let region = make_full_region(img);
+        assert!(!region.is_null());
+
+        let mut count: u32 = 0;
+        let histo = halcon_gray_histo(img, region, &mut count);
+        assert!(!histo.is_null());
+        assert_eq!(count, 256);
+
+        // All 100 pixels (10x10) should be in bin 128
+        let bins = unsafe { std::slice::from_raw_parts(histo, 256) };
+        assert_eq!(bins[128], 100);
+        // All other bins should be zero
+        for (i, &v) in bins.iter().enumerate() {
+            if i != 128 {
+                assert_eq!(v, 0, "bin {i} should be 0 but was {v}");
+            }
+        }
+
+        halcon_histo_free(histo);
+        halcon_region_free(region);
+        halcon_image_free(img);
+    }
+
+    #[test]
+    fn test_gray_histo_full_image_no_region() {
+        let img = make_uniform_128_image();
+        assert!(!img.is_null());
+
+        let mut count: u32 = 0;
+        // Pass null region to compute full-image histogram
+        let histo = halcon_gray_histo(img, ptr::null(), &mut count);
+        assert!(!histo.is_null());
+        assert_eq!(count, 256);
+
+        let bins = unsafe { std::slice::from_raw_parts(histo, 256) };
+        assert_eq!(bins[128], 100);
+
+        halcon_histo_free(histo);
+        halcon_image_free(img);
+    }
+
+    #[test]
+    fn test_min_max_gray_uniform() {
+        let img = make_uniform_128_image();
+        assert!(!img.is_null());
+
+        let region = make_full_region(img);
+        assert!(!region.is_null());
+
+        let mut min_val: f64 = 0.0;
+        let mut max_val: f64 = 0.0;
+        let ret = halcon_min_max_gray(img, region, &mut min_val, &mut max_val);
+        assert_eq!(ret, 0);
+        assert!((min_val - 128.0).abs() < 1e-6, "min was {min_val}");
+        assert!((max_val - 128.0).abs() < 1e-6, "max was {max_val}");
+
+        halcon_region_free(region);
+        halcon_image_free(img);
+    }
+
+    #[test]
+    fn test_mean_gray_uniform() {
+        let img = make_uniform_128_image();
+        assert!(!img.is_null());
+
+        let region = make_full_region(img);
+        assert!(!region.is_null());
+
+        let mean = halcon_mean_gray(img, region);
+        assert!((mean - 128.0).abs() < 1e-6, "mean was {mean}");
+
+        halcon_region_free(region);
+        halcon_image_free(img);
+    }
+
+    #[test]
+    fn test_intensity_uniform() {
+        let img = make_uniform_128_image();
+        assert!(!img.is_null());
+
+        let region = make_full_region(img);
+        assert!(!region.is_null());
+
+        let mut mean: f64 = 0.0;
+        let mut dev: f64 = 0.0;
+        let ret = halcon_intensity(img, region, &mut mean, &mut dev);
+        assert_eq!(ret, 0);
+        assert!((mean - 128.0).abs() < 1e-6, "mean was {mean}");
+        assert!(dev.abs() < 1e-6, "dev was {dev}");
+
+        halcon_region_free(region);
+        halcon_image_free(img);
+    }
+}

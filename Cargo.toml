@@ -8,6 +8,7 @@ members = [
     "crates/halcon-pipeline",
     "crates/halcon-ffi",
     "crates/halcon-deep-learning",
+    "crates/halcon-app",
 ]
 
 [workspace.package]
@@ -26,7 +27,11 @@ halcon-deep-learning = { path = "crates/halcon-deep-learning" }
 
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tracing = "0.1"
 rayon = "1.10"
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 image = "0.25"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "serde"] }
+tokio = { version = "1", features = ["sync", "time", "rt"] }

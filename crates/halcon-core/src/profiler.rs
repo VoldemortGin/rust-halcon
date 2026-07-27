@@ -185,7 +185,6 @@ mod tests {
 
         let stats = profiler.stats("add").unwrap();
         assert_eq!(stats.count, 1);
-        assert!(stats.total > Duration::ZERO || stats.total == Duration::ZERO);
     }
 
     #[test]

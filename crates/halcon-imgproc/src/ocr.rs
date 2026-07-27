@@ -485,7 +485,7 @@ fn normalize_vector(v: &[f64]) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use halcon_core::{HImage, HRegion, PixelFormat, Run};
+    use halcon_core::{HImage, HRegion, PixelFormat};
 
     /// Helper: create a Mono8 image filled with a single value.
     fn make_uniform_image(width: u32, height: u32, value: u8) -> HImage {

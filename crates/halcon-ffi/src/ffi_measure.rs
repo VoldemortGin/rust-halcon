@@ -96,3 +96,103 @@ pub extern "C" fn halcon_measure_pos(
         Ok::<i32, halcon_core::HalconError>(0)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::*;
+
+    // ── 1. create + free ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_measure_create_and_free() {
+        let handle = halcon_measure_create(50.0, 50.0, 20.0, 5.0, 0.0);
+        assert!(!handle.is_null(), "measure_create should return non-null");
+        halcon_measure_free(handle);
+    }
+
+    // ── 2. measure_pos with vertical edge ─────────────────────────────────
+
+    #[test]
+    fn test_measure_pos_finds_edge() {
+        // Create a 100x100 image with a vertical edge at col 50
+        // Left half = 0, right half = 255
+        let width = 100u32;
+        let height = 100u32;
+        let stride = width;
+        let mut pixels = vec![0u8; (stride * height) as usize];
+        for r in 0..height {
+            for c in 50..width {
+                pixels[(r * stride + c) as usize] = 255;
+            }
+        }
+        let img = halcon_image_create(pixels.as_ptr(), width, height, stride, 0);
+        assert!(!img.is_null());
+
+        // Horizontal scan through center: row=50, col=50, half-length along scan=30, half-width=5, angle=0
+        let handle = halcon_measure_create(50.0, 50.0, 30.0, 5.0, 0.0);
+        assert!(!handle.is_null());
+
+        let mut rows = [0.0f64; 10];
+        let mut cols = [0.0f64; 10];
+        let mut amplitudes = [0.0f64; 10];
+        let mut num_edges = 0u32;
+
+        let ret = halcon_measure_pos(
+            img,
+            handle,
+            1.0,   // sigma
+            10.0,  // threshold
+            2,     // EdgeTransition::All
+            rows.as_mut_ptr(),
+            cols.as_mut_ptr(),
+            amplitudes.as_mut_ptr(),
+            10,
+            &mut num_edges,
+        );
+        assert_eq!(ret, 0, "measure_pos should succeed");
+        assert!(num_edges > 0, "should find at least one edge, got {num_edges}");
+
+        // Edge should be near col 50
+        let found_near_50 = (0..num_edges as usize).any(|i| (cols[i] - 50.0).abs() < 5.0);
+        assert!(
+            found_near_50,
+            "expected an edge near col 50, edges at cols: {:?}",
+            &cols[..num_edges as usize]
+        );
+
+        halcon_measure_free(handle);
+        halcon_image_free(img);
+    }
+
+    // ── 3. null pointer: free ─────────────────────────────────────────────
+
+    #[test]
+    fn test_measure_free_null_is_noop() {
+        halcon_measure_free(std::ptr::null_mut()); // should not crash
+    }
+
+    // ── 4. null pointer: measure_pos ──────────────────────────────────────
+
+    #[test]
+    fn test_measure_pos_null_returns_error() {
+        let mut rows = [0.0f64; 10];
+        let mut cols = [0.0f64; 10];
+        let mut amplitudes = [0.0f64; 10];
+        let mut num_edges = 0u32;
+
+        let ret = halcon_measure_pos(
+            std::ptr::null(),
+            std::ptr::null(),
+            1.0,
+            10.0,
+            2,
+            rows.as_mut_ptr(),
+            cols.as_mut_ptr(),
+            amplitudes.as_mut_ptr(),
+            10,
+            &mut num_edges,
+        );
+        assert_eq!(ret, -1, "measure_pos with null should return -1");
+    }
+}

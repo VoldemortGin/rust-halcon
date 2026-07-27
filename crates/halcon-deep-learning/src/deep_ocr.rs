@@ -658,55 +658,6 @@ mod tests {
     }
 
     #[test]
-    fn test_text_region_struct() {
-        let region = TextRegion {
-            bbox: BBox {
-                x1: 10.0, y1: 20.0, x2: 200.0, y2: 40.0,
-                confidence: 0.95, class_id: 0, class_name: "text".to_string(),
-            },
-            polygon: vec![
-                Point2D::new(10.0, 20.0),
-                Point2D::new(200.0, 20.0),
-                Point2D::new(200.0, 40.0),
-                Point2D::new(10.0, 40.0),
-            ],
-            text: "Hello World".to_string(),
-            confidence: 0.92,
-        };
-        assert_eq!(region.polygon.len(), 4);
-        assert_eq!(region.text, "Hello World");
-    }
-
-    #[test]
-    fn test_deep_ocr_result_full_text() {
-        let result = DeepOcrResult {
-            text_regions: vec![
-                TextRegion {
-                    bbox: BBox {
-                        x1: 0.0, y1: 0.0, x2: 100.0, y2: 30.0,
-                        confidence: 0.9, class_id: 0, class_name: "text".to_string(),
-                    },
-                    polygon: Vec::new(),
-                    text: "Hello".to_string(),
-                    confidence: 0.9,
-                },
-                TextRegion {
-                    bbox: BBox {
-                        x1: 0.0, y1: 40.0, x2: 100.0, y2: 70.0,
-                        confidence: 0.85, class_id: 0, class_name: "text".to_string(),
-                    },
-                    polygon: Vec::new(),
-                    text: "World".to_string(),
-                    confidence: 0.85,
-                },
-            ],
-            full_text: "Hello\nWorld".to_string(),
-        };
-        assert_eq!(result.text_regions.len(), 2);
-        assert_eq!(result.full_text, "Hello\nWorld");
-    }
-
-    #[test]
     fn test_find_connected_components() {
         // 4x4 binary image with two separate blobs
         let binary = vec![

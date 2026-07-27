@@ -5,7 +5,7 @@
 
 use crate::convert::{himage_to_mat, mat_to_himage};
 use halcon_core::{HImage, HResult, HalconError, PixelFormat};
-use opencv::core::{self, Mat, MatTraitConst, MatTraitConstManual, CV_64F, CV_64FC2, CV_8UC1};
+use opencv::core::{self, Mat, MatTraitConst, MatTraitConstManual, CV_64F, CV_8UC1};
 
 /// FFT 结果 —— 存储复数频域数据
 #[derive(Debug, Clone)]

@@ -251,20 +251,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_anomaly_result_is_anomalous() {
-        let result = AnomalyResult {
-            score: 0.8,
-            score_map: vec![0.1, 0.8, 0.3, 0.9],
-            score_width: 2,
-            score_height: 2,
-            is_anomalous: true,
-            threshold: 0.5,
-        };
-        assert!(result.is_anomalous);
-        assert_eq!(result.threshold, 0.5);
-    }
-
-    #[test]
     fn test_anomaly_to_region_basic() {
         let result = AnomalyResult {
             score: 0.9,
@@ -413,18 +399,4 @@ mod tests {
         assert_eq!((r3, g3, b3), (r4, g4, b4));
     }
 
-    #[test]
-    fn test_score_map_parsing_logic() {
-        // Simulate different output shapes and verify which branch is taken
-        // Score map [1, 1, H, W] -> spatial map
-        // We test via the AnomalyResult directly
-        let map = vec![0.1, 0.5, 0.3, 0.9, 0.2, 0.7];
-        let max_score = map.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        assert!((max_score - 0.9).abs() < 1e-5);
-
-        // Global score only scenario
-        let single = vec![0.42f32];
-        let global = single.iter().copied().next().unwrap_or(0.0);
-        assert!((global - 0.42).abs() < 1e-5);
-    }
 }

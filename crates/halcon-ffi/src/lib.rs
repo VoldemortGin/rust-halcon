@@ -161,3 +161,49 @@ pub(crate) fn u32_to_retrieval_mode(v: u32) -> halcon_core::HResult<halcon_imgpr
         ))),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::{halcon_image_free, halcon_image_zeros};
+
+    #[test]
+    fn test_error_set_on_failure() {
+        // Call with invalid format (99) → should fail and set error
+        let img = halcon_image_zeros(10, 10, 99);
+        assert!(img.is_null());
+
+        let err = halcon_last_error();
+        assert!(!err.is_null(), "expected error to be set after failure");
+        let msg = unsafe { std::ffi::CStr::from_ptr(err) }.to_str().unwrap();
+        assert!(!msg.is_empty(), "error message should not be empty");
+    }
+
+    #[test]
+    fn test_error_cleared_on_success() {
+        // First, trigger an error
+        let bad = halcon_image_zeros(10, 10, 99);
+        assert!(bad.is_null());
+        assert!(!halcon_last_error().is_null());
+
+        // Now make a successful call — error should be cleared
+        let good = halcon_image_zeros(10, 10, 0);
+        assert!(!good.is_null());
+
+        let err = halcon_last_error();
+        assert!(err.is_null(), "error should be cleared after successful call");
+
+        halcon_image_free(good);
+    }
+
+    #[test]
+    fn test_no_error_initially() {
+        // On a fresh thread, halcon_last_error should return null.
+        // We run this in a new thread to guarantee clean state.
+        let handle = std::thread::spawn(|| {
+            let err = halcon_last_error();
+            assert!(err.is_null(), "expected no error on fresh thread");
+        });
+        handle.join().unwrap();
+    }
+}

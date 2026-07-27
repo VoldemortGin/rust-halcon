@@ -295,3 +295,303 @@ pub extern "C" fn halcon_reduce_domain(
     });
     Box::into_raw(Box::new(result))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::*;
+
+    /// Helper: create a 100x100 Mono8 image where a rectangle [r1..r2, c1..c2]
+    /// is bright (200) and the rest is dark (0).
+    unsafe fn make_rect_image(
+        width: u32,
+        height: u32,
+        r1: u32,
+        c1: u32,
+        r2: u32,
+        c2: u32,
+        bright: u8,
+    ) -> *mut HImage {
+        let stride = width;
+        let mut pixels = vec![0u8; (stride * height) as usize];
+        for r in r1..r2 {
+            for c in c1..c2 {
+                pixels[(r * stride + c) as usize] = bright;
+            }
+        }
+        let img = halcon_image_create(pixels.as_ptr(), width, height, stride, 0);
+        assert!(!img.is_null(), "make_rect_image: image creation failed");
+        img
+    }
+
+    // ── 1. threshold → area → free ────────────────────────────────────────
+
+    #[test]
+    fn test_threshold_to_region_and_area() {
+        unsafe {
+            // Bright rectangle from row 10..60, col 20..70 => 50*50 = 2500 pixels
+            let img = make_rect_image(100, 100, 10, 20, 60, 70, 200);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null(), "threshold should return non-null region");
+
+            let area = halcon_region_area(region);
+            assert_eq!(area, 2500, "expected 50*50=2500 bright pixels, got {area}");
+
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 2. bounding_box ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_region_bounding_box() {
+        unsafe {
+            let img = make_rect_image(100, 100, 10, 20, 60, 70, 200);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null());
+
+            let mut row1 = 0u32;
+            let mut col1 = 0u32;
+            let mut row2 = 0u32;
+            let mut col2 = 0u32;
+            let ret = halcon_region_bounding_box(
+                region, &mut row1, &mut col1, &mut row2, &mut col2,
+            );
+            assert_eq!(ret, 0, "bounding_box should succeed");
+            assert_eq!(row1, 10);
+            assert_eq!(col1, 20);
+            // bounding_box returns inclusive end or exclusive end — verify
+            // The rectangle spans rows 10..59 and cols 20..69 (inclusive)
+            assert!(row2 == 59 || row2 == 60, "row2 should be 59 or 60, got {row2}");
+            assert!(col2 == 69 || col2 == 70, "col2 should be 69 or 70, got {col2}");
+
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 3. centroid ───────────────────────────────────────────────────────
+
+    #[test]
+    fn test_region_centroid() {
+        unsafe {
+            // Rectangle rows 10..60, cols 20..70 => center should be around (34.5, 44.5)
+            let img = make_rect_image(100, 100, 10, 20, 60, 70, 200);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null());
+
+            let mut row = 0.0f64;
+            let mut col = 0.0f64;
+            let ret = halcon_region_centroid(region, &mut row, &mut col);
+            assert_eq!(ret, 0, "centroid should succeed");
+            assert!(
+                (row - 34.5).abs() < 1.0,
+                "centroid row expected ~34.5, got {row}"
+            );
+            assert!(
+                (col - 44.5).abs() < 1.0,
+                "centroid col expected ~44.5, got {col}"
+            );
+
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 4. connection ─────────────────────────────────────────────────────
+
+    #[test]
+    fn test_connection_two_components() {
+        unsafe {
+            // Two separate bright rectangles on a 100x100 image
+            let stride = 100u32;
+            let mut pixels = vec![0u8; (stride * 100) as usize];
+            // Rect 1: rows 5..15, cols 5..15 => 10*10 = 100 px
+            for r in 5..15u32 {
+                for c in 5..15u32 {
+                    pixels[(r * stride + c) as usize] = 200;
+                }
+            }
+            // Rect 2: rows 60..80, cols 60..80 => 20*20 = 400 px
+            for r in 60..80u32 {
+                for c in 60..80u32 {
+                    pixels[(r * stride + c) as usize] = 200;
+                }
+            }
+            let img = halcon_image_create(pixels.as_ptr(), 100, 100, stride, 0);
+            assert!(!img.is_null());
+
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null());
+
+            let mut count = 0u32;
+            let components = halcon_connection(region, &mut count);
+            assert!(!components.is_null(), "connection should return non-null");
+            assert_eq!(count, 2, "expected 2 connected components, got {count}");
+
+            // Check areas of each component (order may vary)
+            let mut areas: Vec<u64> = Vec::new();
+            for i in 0..count {
+                let comp = *components.add(i as usize);
+                assert!(!comp.is_null());
+                areas.push(halcon_region_area(comp));
+            }
+            areas.sort();
+            assert_eq!(areas, vec![100, 400], "expected areas [100, 400], got {areas:?}");
+
+            halcon_regions_free(components, count);
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 5. select_shape ───────────────────────────────────────────────────
+
+    #[test]
+    fn test_select_shape_by_area() {
+        unsafe {
+            // Same two-component image as above
+            let stride = 100u32;
+            let mut pixels = vec![0u8; (stride * 100) as usize];
+            for r in 5..15u32 {
+                for c in 5..15u32 {
+                    pixels[(r * stride + c) as usize] = 200;
+                }
+            }
+            for r in 60..80u32 {
+                for c in 60..80u32 {
+                    pixels[(r * stride + c) as usize] = 200;
+                }
+            }
+            let img = halcon_image_create(pixels.as_ptr(), 100, 100, stride, 0);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            let mut count = 0u32;
+            let components = halcon_connection(region, &mut count);
+            assert_eq!(count, 2);
+
+            // Select by area: only components with area >= 200 (should get just the 400-px one)
+            let mut out_count = 0u32;
+            let selected = halcon_select_shape(
+                components as *const *const HRegion,
+                count,
+                0, // ShapeFeature::Area
+                200.0,
+                f64::MAX,
+                &mut out_count,
+            );
+            assert_eq!(out_count, 1, "expected 1 selected region, got {out_count}");
+            assert!(!selected.is_null());
+
+            let sel_area = halcon_region_area(*selected);
+            assert_eq!(sel_area, 400);
+
+            halcon_regions_free(selected, out_count);
+            halcon_regions_free(components, count);
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 6. reduce_domain ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_reduce_domain() {
+        unsafe {
+            let img = make_rect_image(100, 100, 10, 20, 60, 70, 200);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null());
+
+            let reduced = halcon_reduce_domain(img, region);
+            assert!(!reduced.is_null(), "reduce_domain should return non-null");
+            assert_eq!(halcon_image_width(reduced), 100);
+            assert_eq!(halcon_image_height(reduced), 100);
+
+            halcon_image_free(reduced);
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 7. shape features ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_shape_features() {
+        unsafe {
+            // 50x50 solid rectangle
+            let img = make_rect_image(100, 100, 10, 20, 60, 70, 200);
+            let region = halcon_threshold_to_region(img, 100, 255);
+            assert!(!region.is_null());
+
+            let perimeter = halcon_region_perimeter(region);
+            assert!(perimeter > 0.0, "perimeter should be > 0, got {perimeter}");
+            assert!(!perimeter.is_nan(), "perimeter should not be NaN");
+
+            let compactness = halcon_region_compactness(region);
+            assert!(compactness > 0.0, "compactness should be > 0, got {compactness}");
+            assert!(!compactness.is_nan(), "compactness should not be NaN");
+
+            let circularity = halcon_region_circularity(region);
+            assert!(circularity >= 0.0 && circularity <= 1.0,
+                "circularity should be in [0, 1], got {circularity}");
+
+            let rectangularity = halcon_region_rectangularity(region);
+            assert!(rectangularity >= 0.0 && rectangularity <= 1.1,
+                "rectangularity should be in [0, ~1], got {rectangularity}");
+
+            let orientation = halcon_region_orientation(region);
+            assert!(!orientation.is_nan(), "orientation should not be NaN");
+            assert!(orientation.abs() <= std::f64::consts::PI,
+                "orientation should be in [-PI, PI], got {orientation}");
+
+            let aspect_ratio = halcon_region_aspect_ratio(region);
+            assert!(aspect_ratio > 0.0, "aspect_ratio should be > 0, got {aspect_ratio}");
+            assert!(!aspect_ratio.is_nan(), "aspect_ratio should not be NaN");
+
+            halcon_region_free(region);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 8. null pointer safety ────────────────────────────────────────────
+
+    #[test]
+    fn test_null_pointer_area() {
+        assert_eq!(halcon_region_area(std::ptr::null()), 0);
+    }
+
+    #[test]
+    fn test_null_pointer_free() {
+        halcon_region_free(std::ptr::null_mut()); // should not crash
+    }
+
+    #[test]
+    fn test_null_pointer_bounding_box() {
+        let mut r1 = 0u32;
+        let mut c1 = 0u32;
+        let mut r2 = 0u32;
+        let mut c2 = 0u32;
+        let ret = halcon_region_bounding_box(
+            std::ptr::null(), &mut r1, &mut c1, &mut r2, &mut c2,
+        );
+        assert_eq!(ret, -1);
+    }
+
+    #[test]
+    fn test_null_pointer_centroid() {
+        let mut row = 0.0f64;
+        let mut col = 0.0f64;
+        let ret = halcon_region_centroid(std::ptr::null(), &mut row, &mut col);
+        assert_eq!(ret, -1);
+    }
+
+    #[test]
+    fn test_null_pointer_shape_features() {
+        assert_eq!(halcon_region_perimeter(std::ptr::null()), 0.0);
+        assert_eq!(halcon_region_compactness(std::ptr::null()), 0.0);
+        assert_eq!(halcon_region_circularity(std::ptr::null()), 0.0);
+        assert_eq!(halcon_region_rectangularity(std::ptr::null()), 0.0);
+        assert_eq!(halcon_region_orientation(std::ptr::null()), 0.0);
+        assert_eq!(halcon_region_aspect_ratio(std::ptr::null()), 0.0);
+    }
+}

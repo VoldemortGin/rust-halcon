@@ -110,3 +110,100 @@ pub extern "C" fn halcon_projective_trans_image(
     });
     Box::into_raw(Box::new(result))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::*;
+
+    // ── 1. identity ───────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hom_mat2d_identity() {
+        let mat = halcon_hom_mat2d_identity();
+        assert!(!mat.is_null(), "identity should return non-null");
+        halcon_hom_mat2d_free(mat);
+    }
+
+    // ── 2. translate ──────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hom_mat2d_translate() {
+        let mat = halcon_hom_mat2d_translate(10.0, 20.0);
+        assert!(!mat.is_null(), "translate should return non-null");
+        halcon_hom_mat2d_free(mat);
+    }
+
+    // ── 3. rotate ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hom_mat2d_rotate() {
+        let mat = halcon_hom_mat2d_rotate(std::f64::consts::FRAC_PI_2, 0.0, 0.0);
+        assert!(!mat.is_null(), "rotate should return non-null");
+        halcon_hom_mat2d_free(mat);
+    }
+
+    // ── 4. scale ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hom_mat2d_scale() {
+        let mat = halcon_hom_mat2d_scale(2.0, 2.0, 0.0, 0.0);
+        assert!(!mat.is_null(), "scale should return non-null");
+        halcon_hom_mat2d_free(mat);
+    }
+
+    // ── 5. compose ────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_hom_mat2d_compose() {
+        let a = halcon_hom_mat2d_translate(10.0, 20.0);
+        let b = halcon_hom_mat2d_scale(2.0, 2.0, 0.0, 0.0);
+        assert!(!a.is_null());
+        assert!(!b.is_null());
+
+        let c = halcon_hom_mat2d_compose(a, b);
+        assert!(!c.is_null(), "compose should return non-null");
+
+        halcon_hom_mat2d_free(c);
+        halcon_hom_mat2d_free(b);
+        halcon_hom_mat2d_free(a);
+    }
+
+    // ── 6. affine_trans_image ─────────────────────────────────────────────
+
+    #[test]
+    fn test_affine_trans_image() {
+        let img = halcon_image_zeros(100, 100, 0); // Mono8
+        assert!(!img.is_null());
+
+        let mat = halcon_hom_mat2d_identity();
+        assert!(!mat.is_null());
+
+        // interpolation 0 = NearestNeighbor
+        let result = halcon_affine_trans_image(img, mat, 0);
+        assert!(!result.is_null(), "affine_trans should return non-null");
+        assert_eq!(halcon_image_width(result), 100);
+        assert_eq!(halcon_image_height(result), 100);
+
+        halcon_image_free(result);
+        halcon_hom_mat2d_free(mat);
+        halcon_image_free(img);
+    }
+
+    // ── 7. null pointer: free ─────────────────────────────────────────────
+
+    #[test]
+    fn test_free_null_is_noop() {
+        halcon_hom_mat2d_free(std::ptr::null_mut()); // should not crash
+    }
+
+    // ── 8. null pointer: compose ──────────────────────────────────────────
+
+    #[test]
+    fn test_compose_null_returns_null() {
+        let mat = halcon_hom_mat2d_identity();
+        let result = halcon_hom_mat2d_compose(std::ptr::null(), mat);
+        assert!(result.is_null(), "compose with null should return null");
+        halcon_hom_mat2d_free(mat);
+    }
+}

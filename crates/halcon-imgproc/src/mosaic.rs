@@ -8,7 +8,7 @@ use crate::descriptor_match::{
     detect_keypoints, find_homography, match_descriptors, DescriptorType,
 };
 use halcon_core::{HImage, HResult, HalconError, PixelFormat};
-use opencv::core::{Mat, MatTraitConst, Size};
+use opencv::core::{Mat, Size};
 
 /// Alpha-blend two images using a mask as weight.
 ///

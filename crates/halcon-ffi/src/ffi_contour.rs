@@ -150,3 +150,184 @@ pub extern "C" fn halcon_contour_centroid(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi_image::*;
+
+    /// Helper: create a 100x100 Mono8 image with a white rectangle on black bg.
+    unsafe fn make_contour_test_image() -> *mut HImage {
+        let width = 100u32;
+        let height = 100u32;
+        let stride = width;
+        let mut pixels = vec![0u8; (stride * height) as usize];
+        // White rectangle: rows 20..80, cols 20..80
+        for r in 20..80u32 {
+            for c in 20..80u32 {
+                pixels[(r * stride + c) as usize] = 255;
+            }
+        }
+        let img = halcon_image_create(pixels.as_ptr(), width, height, stride, 0);
+        assert!(!img.is_null());
+        img
+    }
+
+    // ── 1. find_contours + count ──────────────────────────────────────────
+
+    #[test]
+    fn test_find_contours_and_count() {
+        unsafe {
+            let img = make_contour_test_image();
+            let contours = halcon_find_contours(img, 1); // mode=List
+            assert!(!contours.is_null(), "find_contours should return non-null");
+
+            let count = halcon_contours_count(contours);
+            assert!(count > 0, "should find at least one contour, got {count}");
+
+            halcon_contours_free(contours);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 2. get contour + properties ───────────────────────────────────────
+
+    #[test]
+    fn test_contour_properties() {
+        unsafe {
+            let img = make_contour_test_image();
+            let contours = halcon_find_contours(img, 1);
+            assert!(!contours.is_null());
+
+            let count = halcon_contours_count(contours);
+            assert!(count > 0);
+
+            let contour = halcon_contours_get(contours, 0);
+            assert!(!contour.is_null(), "first contour should be non-null");
+
+            let pts = halcon_contour_points_count(contour);
+            assert!(pts > 0, "contour should have points, got {pts}");
+
+            let area = halcon_contour_area(contour);
+            assert!(area > 0.0, "contour area should be > 0, got {area}");
+
+            let perimeter = halcon_contour_perimeter(contour);
+            assert!(perimeter > 0.0, "contour perimeter should be > 0, got {perimeter}");
+
+            // Do NOT free contour — it's borrowed from contours
+            halcon_contours_free(contours);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 3. bounding_box + centroid ────────────────────────────────────────
+
+    #[test]
+    fn test_contour_bounding_box_and_centroid() {
+        unsafe {
+            let img = make_contour_test_image();
+            let contours = halcon_find_contours(img, 1);
+            assert!(!contours.is_null());
+
+            let count = halcon_contours_count(contours);
+            assert!(count > 0);
+
+            let contour = halcon_contours_get(contours, 0);
+            assert!(!contour.is_null());
+
+            // Bounding box
+            let mut x = 0.0f64;
+            let mut y = 0.0f64;
+            let mut w = 0.0f64;
+            let mut h = 0.0f64;
+            let ret = halcon_contour_bounding_box(contour, &mut x, &mut y, &mut w, &mut h);
+            assert_eq!(ret, 0, "bounding_box should succeed");
+            assert!(w > 0.0, "width should be > 0, got {w}");
+            assert!(h > 0.0, "height should be > 0, got {h}");
+
+            // Centroid
+            let mut cx = 0.0f64;
+            let mut cy = 0.0f64;
+            let ret = halcon_contour_centroid(contour, &mut cx, &mut cy);
+            assert_eq!(ret, 0, "centroid should succeed");
+            // The rectangle is at [20..80, 20..80], centroid should be near (50, 50)
+            // but contour centroid is for boundary points — still should be in range
+            assert!(cx > 10.0 && cx < 90.0, "centroid x out of range: {cx}");
+            assert!(cy > 10.0 && cy < 90.0, "centroid y out of range: {cy}");
+
+            halcon_contours_free(contours);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 4. circularity ────────────────────────────────────────────────────
+
+    #[test]
+    fn test_contour_circularity() {
+        unsafe {
+            let img = make_contour_test_image();
+            let contours = halcon_find_contours(img, 1);
+            assert!(!contours.is_null());
+            let count = halcon_contours_count(contours);
+            assert!(count > 0);
+
+            let contour = halcon_contours_get(contours, 0);
+            assert!(!contour.is_null());
+
+            let circ = halcon_contour_circularity(contour);
+            assert!(!circ.is_nan(), "circularity should not be NaN");
+            // For a square, circularity < 1.0 (circle would be ~1.0)
+            assert!(circ >= 0.0, "circularity should be >= 0, got {circ}");
+
+            halcon_contours_free(contours);
+            halcon_image_free(img);
+        }
+    }
+
+    // ── 5. null pointer safety ────────────────────────────────────────────
+
+    #[test]
+    fn test_null_pointer_safety() {
+        assert_eq!(halcon_contours_count(std::ptr::null()), 0);
+        assert!(halcon_contours_get(std::ptr::null(), 0).is_null());
+        assert_eq!(halcon_contour_points_count(std::ptr::null()), 0);
+        assert_eq!(halcon_contour_area(std::ptr::null()), 0.0);
+        assert_eq!(halcon_contour_perimeter(std::ptr::null()), 0.0);
+        assert_eq!(halcon_contour_circularity(std::ptr::null()), 0.0);
+
+        let mut x = 0.0f64;
+        let mut y = 0.0f64;
+        let mut w = 0.0f64;
+        let mut h = 0.0f64;
+        assert_eq!(
+            halcon_contour_bounding_box(std::ptr::null(), &mut x, &mut y, &mut w, &mut h),
+            -1
+        );
+
+        let mut cx = 0.0f64;
+        let mut cy = 0.0f64;
+        assert_eq!(halcon_contour_centroid(std::ptr::null(), &mut cx, &mut cy), -1);
+
+        // free on null should not crash
+        halcon_contours_free(std::ptr::null_mut());
+    }
+
+    // ── 6. out-of-bounds index ────────────────────────────────────────────
+
+    #[test]
+    fn test_contours_get_out_of_bounds() {
+        unsafe {
+            let img = make_contour_test_image();
+            let contours = halcon_find_contours(img, 1);
+            assert!(!contours.is_null());
+
+            let count = halcon_contours_count(contours);
+            // Requesting an index beyond count should return null
+            let bad = halcon_contours_get(contours, count + 100);
+            assert!(bad.is_null(), "out-of-bounds index should return null");
+
+            halcon_contours_free(contours);
+            halcon_image_free(img);
+        }
+    }
+}

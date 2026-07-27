@@ -2,7 +2,7 @@
 
 use crate::convert::himage_to_mat;
 use halcon_core::{HImage, HRegion, HResult, HalconError, PixelFormat, Run};
-use opencv::core::{MatTraitConst, Point as CvPoint, Vector};
+use opencv::core::{Point as CvPoint, Vector};
 use opencv::features2d::{MSER, MSERTrait};
 
 /// A detected MSER region with metadata.
@@ -145,7 +145,11 @@ mod tests {
     #[test]
     fn test_detect_mser_empty_image() {
         let img = HImage::zeros(64, 64, PixelFormat::Mono8).unwrap();
-        // Uniform image may or may not produce regions — just ensure no crash
-        let _regions = detect_mser(&img, 5, 10, 5000).unwrap();
+        // Verify no crash on uniform input; also check result consistency
+        let regions = detect_mser(&img, 5, 10, 5000).unwrap();
+        for region in &regions {
+            assert!(region.area > 0, "Detected region should have non-zero area");
+            assert!(!region.region.is_empty(), "Detected region should not be empty");
+        }
     }
 }

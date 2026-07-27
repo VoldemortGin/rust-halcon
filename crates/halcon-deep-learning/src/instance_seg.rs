@@ -398,34 +398,6 @@ mod tests {
     }
 
     #[test]
-    fn test_instance_result_struct() {
-        let result = InstanceResult {
-            bbox: BBox {
-                x1: 10.0, y1: 20.0, x2: 100.0, y2: 200.0,
-                confidence: 0.9, class_id: 0, class_name: "person".to_string(),
-            },
-            mask: vec![0, 255, 255, 0],
-            mask_width: 2,
-            mask_height: 2,
-        };
-        assert_eq!(result.mask.len(), 4);
-        assert_eq!(result.mask_width, 2);
-        assert_eq!(result.mask_height, 2);
-        assert_eq!(result.mask[1], 255);
-    }
-
-    #[test]
-    fn test_instance_seg_result_empty() {
-        let result = InstanceSegResult {
-            instances: Vec::new(),
-            image_width: 640,
-            image_height: 480,
-        };
-        assert!(result.instances.is_empty());
-        assert_eq!(result.image_width, 640);
-    }
-
-    #[test]
     fn test_sigmoid_symmetry() {
         // sigmoid(x) + sigmoid(-x) = 1
         for x in [-5.0, -1.0, 0.0, 1.0, 5.0] {
